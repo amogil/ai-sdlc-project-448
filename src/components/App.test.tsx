@@ -312,7 +312,9 @@ it("пересчитывает обе введённые даты при имп�
   expect(mode).toHaveDisplayValue("Сейчас");
   await events.selectOptions(mode, "Первый и последний день");
   expect(
-    screen.getByText(Intl.DateTimeFormat().resolvedOptions().timeZone, { exact: false }),
+    screen.getByText(
+      `Начало дня, часовой пояс ${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
+    ),
   ).toBeInTheDocument();
   const first = screen.getByLabelText("Первый день");
   const last = screen.getByLabelText("Последний день");
@@ -531,4 +533,38 @@ describe("фильтр сотрудников по группе", () => {
     await importConfig(seedConfig);
     expect(serviceSelect).toHaveDisplayValue("Не выбран");
   });
+});
+
+it("проверяет доступ в выбранный момент через поля интерфейса", async () => {
+  vi.stubEnv("TZ", "UTC");
+  try {
+    renderApp();
+    const events = userEvent.setup();
+    expect(screen.getByTestId("group-filter")).toHaveValue("");
+    await events.selectOptions(screen.getByTestId("user-select"), "vera");
+    await events.selectOptions(screen.getByTestId("service-select"), "ledger");
+    await events.selectOptions(screen.getByTestId("permission-subject-select"), "user:vera");
+    await events.selectOptions(screen.getByTestId("permission-service-select"), "ledger");
+    fireEvent.change(screen.getByTestId("permission-starts-at"), {
+      target: { value: "2026-12-07T09:00" },
+    });
+    fireEvent.change(screen.getByTestId("permission-expires-at"), {
+      target: { value: "2026-12-07T17:00" },
+    });
+    await events.click(screen.getByTestId("permission-add"));
+    const moment = screen.getByTestId("evaluation-time");
+    fireEvent.change(moment, { target: { value: "2026-12-07T10:00" } });
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    expect(screen.getByTestId("access-explanation")).toHaveTextContent("Действует");
+    await events.click(screen.getByTestId("permission-revoke-p6"));
+    await events.click(screen.getByTestId("permission-revoke-confirm"));
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.getByTestId("access-explanation")).toHaveTextContent("Отозвано");
+    fireEvent.change(moment, { target: { value: "2026-12-07T09:59" } });
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    fireEvent.change(moment, { target: { value: "2026-12-07T17:00" } });
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

@@ -1,4 +1,5 @@
 import {
+  Button,
   Container,
   List,
   NativeSelect,
@@ -58,26 +59,30 @@ const AccessDecision = ({
               ? "Доступ есть"
               : "Доступа нет")}
       </Text>
-      {result && permissions.length === 0 && <Text size="sm">Связанных разрешений нет</Text>}
-      {permissions.length > 0 && (
-        <List data-testid={current ? "access-sources" : undefined} mt="sm" spacing="xs">
-          {permissions.map(({ source, status }) => {
-            const validity = config.permissions.find(
-              ({ id }) => id === source.permissionId,
-            )?.validity;
-            const originalTerm = validity ? formatValidity(validity) : "Бессрочно";
-            const details = [originalTerm, statusLabels[status]];
-            if (validity?.revokedFrom) {
-              const label = status === "revoked" ? "Отзыв с" : "Предстоящий отзыв с";
-              details.push(`${label} ${formatRevocation(validity.revokedFrom)}`);
-            }
-            return (
-              <List.Item key={source.permissionId} aria-live="polite" aria-atomic="true">
-                <span>{describeSource(source, config)}</span> · {details.join(" · ")}
-              </List.Item>
-            );
-          })}
-        </List>
+      {result && (
+        <div data-testid={current ? "access-explanation" : undefined}>
+          {permissions.length === 0 && <Text size="sm">Связанных разрешений нет</Text>}
+          {permissions.length > 0 && (
+            <List data-testid={current ? "access-sources" : undefined} mt="sm" spacing="xs">
+              {permissions.map(({ source, status }) => {
+                const validity = config.permissions.find(
+                  ({ id }) => id === source.permissionId,
+                )?.validity;
+                const originalTerm = validity ? formatValidity(validity) : "Бессрочно";
+                const details = [originalTerm, statusLabels[status]];
+                if (validity?.revokedFrom) {
+                  const label = status === "revoked" ? "Отзыв с" : "Предстоящий отзыв с";
+                  details.push(`${label} ${formatRevocation(validity.revokedFrom)}`);
+                }
+                return (
+                  <List.Item key={source.permissionId} aria-live="polite" aria-atomic="true">
+                    <span>{describeSource(source, config)}</span> · {details.join(" · ")}
+                  </List.Item>
+                );
+              })}
+            </List>
+          )}
+        </div>
       )}
     </>
   );
@@ -87,6 +92,7 @@ export const App = () => {
   const {
     config,
     timeZone,
+    currentMinute,
     isExpired,
     checkAccess,
     grantPermission,
@@ -103,6 +109,7 @@ export const App = () => {
   const [userId, setUserId] = useState("");
   const [serviceId, setServiceId] = useState("");
   const [mode, setMode] = useState("now");
+  const [moment, setMoment] = useState<string>();
   const [first, setFirst] = useState("");
   const [last, setLast] = useState("");
 
@@ -126,6 +133,12 @@ export const App = () => {
   }
 
   const ready = Boolean(selectedUserId && selectedServiceId);
+  const currentResult =
+    mode === "now" && ready
+      ? moment
+        ? checkAccess(selectedUserId, selectedServiceId, moment)
+        : checkAccess(selectedUserId, selectedServiceId)
+      : null;
 
   return (
     <Container size="sm" py="xl">
@@ -133,6 +146,7 @@ export const App = () => {
         <Title order={1}>Симулятор политик доступа</Title>
         <NativeSelect
           label="Группа"
+          data-testid="group-filter"
           value={selectedGroupId}
           onChange={(event) => setGroupId(event.currentTarget.value)}
           data={[
@@ -166,7 +180,10 @@ export const App = () => {
         <NativeSelect
           label="Режим проверки"
           value={mode}
-          onChange={(event) => setMode(event.currentTarget.value)}
+          onChange={(event) => {
+            setMode(event.currentTarget.value);
+            setMoment(undefined);
+          }}
           data={[
             { value: "now", label: "Сейчас" },
             { value: "dates", label: "Первый и последний день" },
@@ -174,11 +191,31 @@ export const App = () => {
         />
         {mode === "now" ? (
           <Paper withBorder p="md">
-            <AccessDecision
-              current
-              result={ready ? checkAccess(selectedUserId, selectedServiceId) : null}
-              config={config}
-            />
+            <Stack gap="sm">
+              <TextInput
+                type="datetime-local"
+                label="Момент проверки"
+                description={`Часовой пояс ${timeZone}`}
+                data-testid="evaluation-time"
+                value={moment ?? currentMinute}
+                onChange={(event) => setMoment(event.currentTarget.value || undefined)}
+              />
+              {moment && (
+                <Button variant="subtle" size="xs" onClick={() => setMoment(undefined)}>
+                  Вернуться к текущему времени
+                </Button>
+              )}
+              <AccessDecision
+                current
+                result={currentResult}
+                message={
+                  ready && moment && !currentResult
+                    ? "Укажите допустимый момент проверки"
+                    : undefined
+                }
+                config={config}
+              />
+            </Stack>
           </Paper>
         ) : (
           <>
@@ -238,6 +275,7 @@ export const App = () => {
           onGrant={grantPermission}
           onDelete={deletePermission}
           onSetRevocation={setRevocation}
+          evaluationTime={moment}
           revocationStatus={revocationStatus}
         />
         <ConfigTransfer

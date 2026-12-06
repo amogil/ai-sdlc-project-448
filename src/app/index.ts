@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { calculateAccess } from "../domain/access";
 import type { AccessResult } from "../domain/access";
 import type { Config, Permission, PermissionValidity, Subject } from "../domain/model";
@@ -7,7 +7,14 @@ import { buildImportPlan } from "./import-preview";
 import type { ImportPreview } from "./import-preview";
 import { addPermission, removePermission } from "./permissions";
 import { readSavedConfig, saveConfig, stateFromSnapshot, STORAGE_KEY } from "./storage";
-import { isCanonicalInstant, localDate, startAfterLocalDay, startOfLocalDay } from "./time";
+import {
+  isCanonicalInstant,
+  localDate,
+  localMinute,
+  parseLocalMinute,
+  startAfterLocalDay,
+  startOfLocalDay,
+} from "./time";
 
 export type { AccessResult, AccessSource, PermissionStatus } from "../domain/access";
 export type { Config, Group, Permission, Service, Subject, User } from "../domain/model";
@@ -15,7 +22,7 @@ export { formatRevocation, formatValidity, localDate } from "./time";
 
 export type GrantPeriod =
   | { kind: "permanent" }
-  | { kind: "temporary"; first: string; last: string };
+  | { kind: "temporary" | "precise"; first: string; last: string };
 export type GrantResult = "granted" | "exists" | { error: string };
 export type RevocationResult = { ok: true } | { ok: false; error: string };
 export type PreparedImport = ImportPreview & { token: symbol };
@@ -60,6 +67,7 @@ export type Simulator = {
     period: GrantPeriod,
   ) => Promise<GrantResult>;
   timeZone: string;
+  currentMinute: string;
   isExpired: (permission: Permission) => boolean;
   deletePermission: (permissionId: string) => Promise<void>;
   setRevocation: (permissionId: string, date: string | null) => Promise<RevocationResult>;
@@ -83,7 +91,7 @@ export const useSimulator = (): Simulator => {
   const detachedRevocations = useRef(initialState.detachedRevocations);
   const pendingImport = useRef<PendingImport | null>(null);
   const [storageNotice, setStorageNotice] = useState("");
-  const [, refreshAccess] = useReducer((revision: number) => revision + 1, 0);
+  const [currentTime, setCurrentTime] = useState(() => Date.now());
   const { permissions } = config;
 
   useEffect(() => {
@@ -95,16 +103,17 @@ export const useSimulator = (): Simulator => {
     );
     const refresh = () => {
       window.clearTimeout(timer);
-      refreshAccess();
       const timestamp = Date.now();
+      setCurrentTime(timestamp);
       const boundary = boundaries.reduce(
         (nearest, candidate) =>
           candidate > timestamp && candidate < nearest ? candidate : nearest,
         Infinity,
       );
-      if (boundaries.length > 0 && document.visibilityState !== "hidden") {
+      if (document.visibilityState !== "hidden") {
         // Системное время может измениться, пока вкладка остаётся открытой.
-        timer = window.setTimeout(refresh, Math.min(boundary - timestamp, 30_000));
+        const untilNextMinute = 60_000 - (timestamp % 60_000);
+        timer = window.setTimeout(refresh, Math.min(boundary - timestamp, untilNextMinute, 30_000));
       }
     };
     refresh();
@@ -182,7 +191,9 @@ export const useSimulator = (): Simulator => {
       if (revokedFrom && date === localDate(new Date(revokedFrom))) {
         return { ok: true };
       }
-      const instant = startOfLocalDay(date)?.toISOString();
+      const instant = (
+        date === "" ? new Date() : (parseLocalMinute(date) ?? startOfLocalDay(date))
+      )?.toISOString();
       if (!isCanonicalInstant(instant)) {
         return { ok: false, error: "Укажите допустимую дату отзыва в часовом поясе браузера" };
       }
@@ -205,7 +216,7 @@ export const useSimulator = (): Simulator => {
   function checkAccess(userId: string, serviceId: string): AccessResult;
   function checkAccess(userId: string, serviceId: string, date: string): AccessResult | null;
   function checkAccess(userId: string, serviceId: string, date?: string): AccessResult | null {
-    const at = date === undefined ? new Date() : startOfLocalDay(date);
+    const at = date === undefined ? new Date() : (parseLocalMinute(date) ?? startOfLocalDay(date));
     return at && calculateAccess(config, { userId, serviceId, at });
   }
 
@@ -213,6 +224,7 @@ export const useSimulator = (): Simulator => {
     config,
     storageNotice,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    currentMinute: localMinute(new Date(currentTime)),
     isExpired: ({ validity }) =>
       Boolean(validity && !validity.revokedFrom && Date.parse(validity.endsBefore) <= Date.now()),
     revocationStatus: ({ validity }) => {
@@ -231,12 +243,14 @@ export const useSimulator = (): Simulator => {
             return { error: "Выберите существующего сотрудника или группу и сервис" };
           }
           let validity: PermissionValidity | undefined;
-          if (period.kind === "temporary") {
+          if (period.kind !== "permanent") {
             if (!period.first || !period.last) {
               return { error: "Укажите обе даты" };
             }
-            const start = startOfLocalDay(period.first);
-            const last = startOfLocalDay(period.last);
+            const precise = period.kind === "precise";
+            const parse = precise ? parseLocalMinute : startOfLocalDay;
+            const start = parse(period.first);
+            const last = parse(period.last);
             if (!start || !last) {
               return { error: "Укажите существующие даты в часовом поясе браузера" };
             }
@@ -244,7 +258,7 @@ export const useSimulator = (): Simulator => {
               return { error: "Дата окончания раньше даты начала" };
             }
             const startsAt = start.toISOString();
-            const endsBefore = startAfterLocalDay(period.last).toISOString();
+            const endsBefore = (precise ? last : startAfterLocalDay(period.last)).toISOString();
             if (
               !isCanonicalInstant(startsAt) ||
               !isCanonicalInstant(endsBefore) ||

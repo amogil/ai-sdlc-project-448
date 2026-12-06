@@ -373,14 +373,12 @@ describe("редактирование разрешений", () => {
     }
   });
 
-  it("выдаёт отдельные разрешения на срок только после выбора вида и обеих дат", async () => {
+  it("выдаёт отдельные календарные разрешения после заполнения обеих дат", async () => {
     const events = userEvent.setup();
     renderApp();
     await events.selectOptions(screen.getByLabelText("Кому выдать"), "Группа «Поддержка»");
     await events.selectOptions(screen.getByLabelText("К какому сервису"), "Репозиторий");
     const grant = screen.getByRole("button", { name: "Выдать" });
-    expect(grant).toBeDisabled();
-
     await events.selectOptions(screen.getByLabelText("Вид разрешения"), "На срок");
     const first = screen.getByLabelText("Дата начала");
     const last = screen.getByLabelText("Дата окончания");
@@ -478,14 +476,16 @@ describe("импорт конфигурации", () => {
     });
     const originalExport = screen.getByTestId("export-link").getAttribute("href");
     await upload(file);
-    const preview = await screen.findByRole("region", { name: "Предпросмотр импорта" });
+    const preview = await screen.findByTestId("import-preview");
+    expect(preview).toHaveAccessibleName("Предпросмотр импорта");
     expect(preview).toHaveTextContent("Добавятся");
     expect(preview).toHaveTextContent("Исчезнут");
     expect(preview).toHaveTextContent("Изменятся");
     expect(preview).toHaveTextContent("new-permission");
     expect(screen.getByTestId("export-link")).toHaveAttribute("href", originalExport);
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
-    await userEvent.setup().click(within(preview).getByRole("button", { name: "Отмена" }));
+    expect(within(preview).getByTestId("import-confirm")).toHaveAccessibleName("Применить импорт");
+    await userEvent.setup().click(within(preview).getByTestId("import-cancel"));
     expect(preview).not.toBeInTheDocument();
     expect(screen.getAllByTestId(/^permission-item-/)).toHaveLength(seedConfig.permissions.length);
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();

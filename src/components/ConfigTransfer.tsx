@@ -117,12 +117,19 @@ export const ConfigTransfer = ({
           />
         </Group>
         {preview && (
-          <Stack component="section" aria-label="Предпросмотр импорта" gap="sm">
+          <Stack
+            component="section"
+            aria-label="Предпросмотр импорта"
+            data-testid="import-preview"
+            gap="sm"
+          >
             <Title order={3} size="h4">
               Предпросмотр импорта
             </Title>
             {preview.added.length + preview.removed.length + preview.changed.length === 0 && (
-              <Text size="sm">Разрешения без изменений</Text>
+              <Text size="sm" data-testid="import-preview-empty">
+                Разрешения без изменений
+              </Text>
             )}
             <ChangeList title="Добавятся" entries={preview.added} />
             <ChangeList title="Исчезнут" entries={preview.removed} />
@@ -147,10 +154,20 @@ export const ConfigTransfer = ({
               {confirmationNotice && <Text size="sm">{confirmationNotice}</Text>}
             </div>
             <Group>
-              <Button loading={busy} disabled={busy} onClick={() => void apply()}>
+              <Button
+                data-testid="import-confirm"
+                loading={busy}
+                disabled={busy}
+                onClick={() => void apply()}
+              >
                 Применить импорт
               </Button>
-              <Button variant="default" disabled={busy} onClick={clearPreview}>
+              <Button
+                data-testid="import-cancel"
+                variant="default"
+                disabled={busy}
+                onClick={clearPreview}
+              >
                 Отмена
               </Button>
             </Group>

@@ -5,6 +5,15 @@ export const localDate = (instant: Date): string => {
   return `${year}-${month}-${day}`;
 };
 
+export const localMinute = (instant: Date): string =>
+  `${localDate(instant)}T${String(instant.getHours()).padStart(2, "0")}:${String(instant.getMinutes()).padStart(2, "0")}`;
+
+export const parseLocalMinute = (value: string): Date | null => {
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(value)) return null;
+  const instant = new Date(value);
+  return localMinute(instant) === value ? instant : null;
+};
+
 const firstInstantOfDay = (candidate: Date): Date => {
   const date = localDate(candidate);
   let upper = candidate.getTime();

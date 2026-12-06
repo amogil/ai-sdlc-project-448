@@ -10,6 +10,7 @@ type Props = {
   onSetRevocation: Simulator["setRevocation"];
   revocationStatus: Simulator["revocationStatus"];
   timeZone: string;
+  evaluationTime?: string;
   isExpired: (permission: Permission) => boolean;
 };
 
@@ -40,17 +41,19 @@ export const PermissionsPanel = ({
   onSetRevocation,
   revocationStatus,
   timeZone,
+  evaluationTime,
   isExpired,
 }: Props) => {
   const [subjectValue, setSubjectValue] = useState("");
   const [serviceId, setServiceId] = useState("");
-  const [kind, setKind] = useState("");
+  const [kind, setKind] = useState("optional");
   const [first, setFirst] = useState("");
   const [last, setLast] = useState("");
   const [result, setResult] = useState<GrantResult>();
   const [editing, setEditing] = useState<{
     permission: Permission;
     date: string;
+    moment?: string;
     error?: string;
   }>();
 
@@ -68,12 +71,16 @@ export const PermissionsPanel = ({
   const subject = toSubject(subjectValue);
 
   const grant = async () => {
-    if (!subject || !serviceId || (kind !== "temporary" && kind !== "permanent")) {
+    if (!subject || !serviceId) {
       return;
     }
-    setResult(
-      await onGrant(subject, serviceId, kind === "temporary" ? { kind, first, last } : { kind }),
-    );
+    const period: GrantPeriod =
+      kind === "temporary"
+        ? { kind, first, last }
+        : kind === "optional" && (first || last)
+          ? { kind: "precise", first, last }
+          : { kind: "permanent" };
+    setResult(await onGrant(subject, serviceId, period));
   };
 
   return (
@@ -99,7 +106,12 @@ export const PermissionsPanel = ({
             if (result.ok) {
               closeEditor(row);
             } else {
-              setEditing({ permission, date: edit?.date ?? "", error: result.error });
+              setEditing({
+                permission,
+                date: edit?.date ?? "",
+                moment: edit?.moment,
+                error: result.error,
+              });
             }
           };
           return (
@@ -127,6 +139,7 @@ export const PermissionsPanel = ({
                     size="xs"
                     variant="default"
                     aria-label={`${action}. ${description}. ${term}. ${permission.id}`}
+                    data-testid={`permission-revoke-${permission.id}`}
                     aria-expanded={Boolean(edit)}
                     aria-controls={edit ? editorId : undefined}
                     onClick={() =>
@@ -176,6 +189,16 @@ export const PermissionsPanel = ({
                       setEditing({ permission, date: event.currentTarget.value })
                     }
                   />
+                  <TextInput
+                    type="datetime-local"
+                    label="Точный момент отзыва"
+                    data-testid="permission-revoked-at"
+                    description="Если точное время и дата не указаны, используется момент проверки"
+                    value={edit.moment ?? ""}
+                    onChange={(event) =>
+                      setEditing({ permission, date: "", moment: event.currentTarget.value })
+                    }
+                  />
                   {edit.error && (
                     <Text role="alert" c="red">
                       {edit.error}
@@ -184,8 +207,12 @@ export const PermissionsPanel = ({
                   <Group gap="xs">
                     <Button
                       size="xs"
+                      data-testid="permission-revoke-confirm"
                       onClick={(event) => {
-                        void saveRevocation(edit.date, event.currentTarget);
+                        void saveRevocation(
+                          edit.moment || edit.date || evaluationTime || "",
+                          event.currentTarget,
+                        );
                       }}
                     >
                       Сохранить дату отзыва
@@ -235,27 +262,37 @@ export const PermissionsPanel = ({
             value={kind}
             onChange={(event) => {
               setKind(event.currentTarget.value);
+              setFirst("");
+              setLast("");
               setResult(undefined);
             }}
             data={[
-              { value: "", label: "Выберите вид" },
+              { value: "optional", label: "Точное время (необязательно)" },
               { value: "temporary", label: "На срок" },
               { value: "permanent", label: "Бессрочно" },
             ]}
           />
         </Group>
-        {kind === "temporary" && (
+        {kind !== "permanent" && (
           <>
             <Text size="sm">Часовой пояс {timeZone}</Text>
+            {kind === "optional" && (
+              <Text size="sm">
+                Оставьте оба поля пустыми для бессрочной выдачи. В момент окончания доступ
+                закрывается.
+              </Text>
+            )}
             <Group>
               <TextInput
-                type="date"
+                type={kind === "temporary" ? "date" : "datetime-local"}
+                data-testid="permission-starts-at"
                 label="Дата начала"
                 value={first}
                 onChange={(event) => setFirst(event.currentTarget.value)}
               />
               <TextInput
-                type="date"
+                type={kind === "temporary" ? "date" : "datetime-local"}
+                data-testid="permission-expires-at"
                 label="Дата окончания"
                 value={last}
                 onChange={(event) => setLast(event.currentTarget.value)}
@@ -264,11 +301,7 @@ export const PermissionsPanel = ({
           </>
         )}
         <Group>
-          <Button
-            data-testid="permission-add"
-            disabled={!subject || !serviceId || !kind}
-            onClick={grant}
-          >
+          <Button data-testid="permission-add" disabled={!subject || !serviceId} onClick={grant}>
             Выдать
           </Button>
         </Group>

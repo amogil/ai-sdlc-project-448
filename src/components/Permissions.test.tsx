@@ -320,7 +320,7 @@ describe("редактирование разрешений", () => {
       await events.click(screen.getByTestId("permission-remove-p3"));
       const firstDay = screen.getByRole("region", { name: "Результат на первый день" });
       expect(firstDay).toHaveTextContent("Доступа нет");
-      expect(firstDay).toHaveTextContent("Связанных разрешений нет");
+      expect(firstDay).toHaveTextContent("Разрешений для этой пары нет");
       expect(within(firstDay).queryByRole("listitem")).not.toBeInTheDocument();
     } finally {
       vi.useRealTimers();
@@ -481,7 +481,11 @@ describe("импорт конфигурации", () => {
     expect(preview).toHaveTextContent("Добавятся");
     expect(preview).toHaveTextContent("Исчезнут");
     expect(preview).toHaveTextContent("Изменятся");
-    expect(preview).toHaveTextContent("new-permission");
+    expect(within(preview).getByTestId("import-preview-added-new-permission")).toHaveTextContent(
+      "new-permission",
+    );
+    expect(within(preview).getByTestId("import-preview-removed-p2")).toHaveTextContent("p2");
+    expect(within(preview).getByTestId("import-preview-changed-p1")).toHaveTextContent("Почта");
     expect(screen.getByTestId("export-link")).toHaveAttribute("href", originalExport);
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
     expect(within(preview).getByTestId("import-confirm")).toHaveAccessibleName("Применить импорт");
@@ -689,7 +693,7 @@ describe("импорт конфигурации", () => {
       expect(screen.getByTestId("import-notices")).toHaveTextContent("Борис Каримов · Архив · p3");
       expect(screen.getByLabelText("Сервис", { exact: true })).toHaveDisplayValue("Архив");
       expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
-      expect(screen.getByTestId("access-sources")).toHaveTextContent(
+      expect(screen.getByTestId("access-explanation")).toHaveTextContent(
         "Отозвано · Отзыв с 01.01.2021",
       );
       app.unmount();
@@ -746,7 +750,7 @@ describe("импорт конфигурации", () => {
     await screen.findByTestId("import-status");
     await pickAccess("Борис Каримов", "Репозиторий");
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
-    expect(screen.getByTestId("access-sources")).toHaveTextContent("Отозвано");
+    expect(screen.getByTestId("access-explanation")).toHaveTextContent("Отозвано");
   });
 
   it("сохраняет локальную дату запланированного отзыва и позволяет явно отменить его", async () => {

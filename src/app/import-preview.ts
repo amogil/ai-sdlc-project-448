@@ -86,8 +86,8 @@ const configSummary = (name: string, changes: Changes<{ id: string }>): string[]
 };
 
 export type ImportPreview = {
-  added: string[];
-  removed: string[];
+  added: { id: string; description: string }[];
+  removed: { id: string; description: string }[];
   changed: { id: string; before: string; after: string }[];
   otherChanges: string[];
   revocations: string[];
@@ -117,8 +117,14 @@ export const buildImportPlan = (
       `${describeRevocation(entry, current)}. Разрешения нет в файле, сведения об отзыве сохранены для следующих импортов.`,
   );
   const preview: ImportPreview = {
-    added: permissions.added.map((entry) => describePermission(entry, next)),
-    removed: permissions.removed.map((entry) => describePermission(entry, current)),
+    added: permissions.added.map((entry) => ({
+      id: entry.id,
+      description: describePermission(entry, next),
+    })),
+    removed: permissions.removed.map((entry) => ({
+      id: entry.id,
+      description: describePermission(entry, current),
+    })),
     changed: permissions.changed.map(({ before, after }) => ({
       id: before.id,
       before: describePermission(before, current),

@@ -26,8 +26,8 @@ const describeSource = (source: AccessSource, config: Config): string => {
 
 const statusLabels: Record<PermissionStatus, string> = {
   active: "Действует",
-  upcoming: "Ещё не началось",
-  expired: "Истекло",
+  upcoming: "ещё не началось",
+  expired: "истекло",
   revoked: "Отозвано",
 };
 
@@ -43,6 +43,26 @@ const AccessDecision = ({
   message?: string;
 }) => {
   const permissions = result?.permissions ?? [];
+  const sources = result?.sources ?? [];
+  const explanations = permissions.map(({ source, status }) => {
+    const validity = config.permissions.find(({ id }) => id === source.permissionId)?.validity;
+    const details = [validity ? formatValidity(validity) : "Бессрочно", statusLabels[status]];
+    if (validity?.revokedFrom) {
+      const label = status === "revoked" ? "Отзыв с" : "Предстоящий отзыв с";
+      details.push(`${label} ${formatRevocation(validity.revokedFrom)}`);
+    }
+    return (
+      <List.Item
+        key={source.permissionId}
+        data-testid={current ? `explanation-item-${source.permissionId}` : undefined}
+        data-status={status === "upcoming" ? "pending" : status}
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        <span>{describeSource(source, config)}</span> · {details.join(" · ")}
+      </List.Item>
+    );
+  });
   return (
     <>
       <Text
@@ -61,25 +81,33 @@ const AccessDecision = ({
       </Text>
       {result && (
         <div data-testid={current ? "access-explanation" : undefined}>
-          {permissions.length === 0 && <Text size="sm">Связанных разрешений нет</Text>}
+          {permissions.length === 0 && <Text size="sm">Разрешений для этой пары нет</Text>}
+          {current && sources.length > 0 && (
+            <>
+              <Text size="sm" fw={600} mt="sm">
+                Действующие источники
+              </Text>
+              <List data-testid="access-sources" spacing="xs">
+                {sources.map((source) => {
+                  const validity = config.permissions.find(
+                    ({ id }) => id === source.permissionId,
+                  )?.validity;
+                  return (
+                    <List.Item key={source.permissionId}>
+                      {describeSource(source, config)} ·{" "}
+                      {validity ? formatValidity(validity) : "Бессрочно"}
+                    </List.Item>
+                  );
+                })}
+              </List>
+              <Text size="sm" fw={600} mt="sm">
+                Все связанные разрешения
+              </Text>
+            </>
+          )}
           {permissions.length > 0 && (
-            <List data-testid={current ? "access-sources" : undefined} mt="sm" spacing="xs">
-              {permissions.map(({ source, status }) => {
-                const validity = config.permissions.find(
-                  ({ id }) => id === source.permissionId,
-                )?.validity;
-                const originalTerm = validity ? formatValidity(validity) : "Бессрочно";
-                const details = [originalTerm, statusLabels[status]];
-                if (validity?.revokedFrom) {
-                  const label = status === "revoked" ? "Отзыв с" : "Предстоящий отзыв с";
-                  details.push(`${label} ${formatRevocation(validity.revokedFrom)}`);
-                }
-                return (
-                  <List.Item key={source.permissionId} aria-live="polite" aria-atomic="true">
-                    <span>{describeSource(source, config)}</span> · {details.join(" · ")}
-                  </List.Item>
-                );
-              })}
+            <List mt="sm" spacing="xs">
+              {explanations}
             </List>
           )}
         </div>

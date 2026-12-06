@@ -58,7 +58,7 @@ describe("экран расчёта доступа", () => {
 
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
     expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
-    expect(screen.getByText("Связанных разрешений нет")).toBeInTheDocument();
+    expect(screen.getByText("Разрешений для этой пары нет")).toBeInTheDocument();
   });
 });
 
@@ -116,9 +116,9 @@ it("показывает разные решения, сроки одноимё�
     expect(lastCard).toHaveTextContent("Доступа нет");
     const expired = within(lastCard).getAllByRole("listitem");
     expect(expired).toHaveLength(2);
-    expect(expired[0]).toHaveTextContent("Истекло");
-    expect(expired[1]).toHaveTextContent("Истекло");
-    expect(within(firstCard).getAllByRole("listitem")[1]).toHaveTextContent("Ещё не началось");
+    expect(expired[0]).toHaveTextContent("истекло");
+    expect(expired[1]).toHaveTextContent("истекло");
+    expect(within(firstCard).getAllByRole("listitem")[1]).toHaveTextContent("ещё не началось");
 
     fireEvent.change(first, { target: { value: "2026-12-15" } });
     const sources = within(firstCard).getAllByRole("listitem");
@@ -165,7 +165,7 @@ it("объясняет отзыв прямого разрешения при д�
     fireEvent.change(screen.getByLabelText("Сотрудник"), { target: { value: "contractor" } });
     fireEvent.change(screen.getByLabelText("Сервис"), { target: { value: "repository" } });
     const current = screen.getByTestId("access-result");
-    const currentSources = screen.getByTestId("access-sources");
+    const currentSources = screen.getByTestId("access-explanation");
     expect(current).toHaveTextContent("Доступ есть");
     const directStatus = within(currentSources).getByText(/Предстоящий отзыв с 11\.12\.2026/);
     const announcement = directStatus.closest('[aria-live="polite"][aria-atomic="true"]');
@@ -258,13 +258,13 @@ it("обновляет текущий доступ и статус на гран
     const permission = screen.getByTestId("permission-item-p3");
     expect(screen.getByRole("status")).toBe(current);
     expect(current).toHaveTextContent("Доступа нет");
-    expect(screen.getByTestId("access-sources")).toHaveTextContent("Ещё не началось");
+    expect(screen.getByTestId("access-explanation")).toHaveTextContent("ещё не началось");
     act(() => vi.advanceTimersByTime(1_000));
     expect(current).toHaveTextContent("Доступ есть");
     expect(screen.getByTestId("access-sources")).toHaveTextContent("Прямое разрешение");
     act(() => vi.advanceTimersByTime(14 * 24 * 60 * 60 * 1_000));
     expect(current).toHaveTextContent("Доступа нет");
-    expect(screen.getByTestId("access-sources")).toHaveTextContent("Истекло");
+    expect(screen.getByTestId("access-explanation")).toHaveTextContent("истекло");
     expect(permission).toHaveTextContent("Истекло");
 
     vi.setSystemTime(new Date("2026-12-20T12:00:00.000Z"));
@@ -451,8 +451,8 @@ describe("фильтр сотрудников по группе", () => {
     expect(screen.getByRole("combobox", { name: "Сервис" })).toHaveDisplayValue("Учёт");
     expect(screen.getByText("Доступ есть")).toBeInTheDocument();
     expect(
-      within(screen.getByTestId("access-sources"))
-        .getAllByRole("listitem")
+      within(screen.getByTestId("access-explanation"))
+        .getAllByTestId(/^explanation-item-/)
         .map((item) => item.textContent),
     ).toEqual([
       "Прямое разрешение · Бессрочно · Действует",
@@ -553,14 +553,24 @@ it("проверяет доступ в выбранный момент чере�
     });
     await events.click(screen.getByTestId("permission-add"));
     const moment = screen.getByTestId("evaluation-time");
+    const permission = screen.getByTestId("explanation-item-p6");
+    fireEvent.change(moment, { target: { value: "2026-12-07T08:59" } });
+    expect(permission).toHaveAttribute("data-status", "pending");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
     fireEvent.change(moment, { target: { value: "2026-12-07T10:00" } });
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
-    expect(screen.getByTestId("access-explanation")).toHaveTextContent("Действует");
+    expect(permission).toHaveAttribute("data-status", "active");
+    fireEvent.change(screen.getByTestId("permission-revoked-at"), {
+      target: { value: "2026-12-07T11:00" },
+    });
     await events.click(screen.getByTestId("permission-revoke-p6"));
-    await events.click(screen.getByTestId("permission-revoke-confirm"));
+    expect(screen.getByTestId("permission-message")).toHaveTextContent("Разрешение отозвано");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    fireEvent.change(moment, { target: { value: "2026-12-07T11:00" } });
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
-    expect(screen.getByTestId("access-explanation")).toHaveTextContent("Отозвано");
-    fireEvent.change(moment, { target: { value: "2026-12-07T09:59" } });
+    expect(permission).toHaveAttribute("data-status", "revoked");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+    fireEvent.change(moment, { target: { value: "2026-12-07T10:59" } });
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
     fireEvent.change(moment, { target: { value: "2026-12-07T17:00" } });
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");

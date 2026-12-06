@@ -18,6 +18,30 @@ const ChangeList = ({ title, entries }: { title: string; entries: string[] }) =>
     </div>
   );
 
+const PermissionChanges = ({
+  title,
+  kind,
+  entries,
+}: {
+  title: string;
+  kind: "added" | "removed";
+  entries: PreparedImport["added"];
+}) =>
+  entries.length > 0 && (
+    <div>
+      <Title order={4} size="sm">
+        {title}
+      </Title>
+      <List size="sm">
+        {entries.map(({ id, description }) => (
+          <List.Item key={id} data-testid={`import-preview-${kind}-${id}`}>
+            {description}
+          </List.Item>
+        ))}
+      </List>
+    </div>
+  );
+
 export const ConfigTransfer = ({
   exportJson,
   prepareImport,
@@ -131,8 +155,8 @@ export const ConfigTransfer = ({
                 Разрешения без изменений
               </Text>
             )}
-            <ChangeList title="Добавятся" entries={preview.added} />
-            <ChangeList title="Исчезнут" entries={preview.removed} />
+            <PermissionChanges title="Добавятся" kind="added" entries={preview.added} />
+            <PermissionChanges title="Исчезнут" kind="removed" entries={preview.removed} />
             {preview.changed.length > 0 && (
               <div>
                 <Title order={4} size="sm">
@@ -140,7 +164,7 @@ export const ConfigTransfer = ({
                 </Title>
                 <List size="sm">
                   {preview.changed.map(({ id, before, after }) => (
-                    <List.Item key={id}>
+                    <List.Item key={id} data-testid={`import-preview-changed-${id}`}>
                       <div>До импорта · {before}</div>
                       <div>После импорта · {after}</div>
                     </List.Item>

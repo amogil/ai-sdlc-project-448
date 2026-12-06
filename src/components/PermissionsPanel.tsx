@@ -49,11 +49,11 @@ export const PermissionsPanel = ({
   const [kind, setKind] = useState("optional");
   const [first, setFirst] = useState("");
   const [last, setLast] = useState("");
-  const [result, setResult] = useState<GrantResult>();
+  const [result, setResult] = useState<GrantResult | "revoked">();
+  const [revocationMoment, setRevocationMoment] = useState("");
   const [editing, setEditing] = useState<{
     permission: Permission;
     date: string;
-    moment?: string;
     error?: string;
   }>();
 
@@ -89,6 +89,16 @@ export const PermissionsPanel = ({
         <Title order={2} size="h3">
           Разрешения
         </Title>
+        {config.permissions.some(({ validity }) => validity) && (
+          <TextInput
+            type="datetime-local"
+            label="Точный момент отзыва"
+            data-testid="permission-revoked-at"
+            description="Для кнопок «Отозвать». Пустое поле использует момент проверки."
+            value={revocationMoment}
+            onChange={(event) => setRevocationMoment(event.currentTarget.value)}
+          />
+        )}
         {config.permissions.map((permission) => {
           const description = describePermission(permission, config);
           const term = permission.validity ? formatValidity(permission.validity) : "Бессрочно";
@@ -104,12 +114,12 @@ export const PermissionsPanel = ({
             const row = button.closest<HTMLElement>("[data-permission-row]");
             const result = await onSetRevocation(permission.id, date);
             if (result.ok) {
+              if (date !== null) setResult("revoked");
               closeEditor(row);
             } else {
               setEditing({
                 permission,
                 date: edit?.date ?? "",
-                moment: edit?.moment,
                 error: result.error,
               });
             }
@@ -139,7 +149,6 @@ export const PermissionsPanel = ({
                     size="xs"
                     variant="default"
                     aria-label={`${action}. ${description}. ${term}. ${permission.id}`}
-                    data-testid={`permission-revoke-${permission.id}`}
                     aria-expanded={Boolean(edit)}
                     aria-controls={edit ? editorId : undefined}
                     onClick={() =>
@@ -150,6 +159,22 @@ export const PermissionsPanel = ({
                     }
                   >
                     {action}
+                  </Button>
+                )}
+                {permission.validity && status !== "effective" && (
+                  <Button
+                    size="xs"
+                    variant="default"
+                    data-testid={`permission-revoke-${permission.id}`}
+                    aria-label={`Отозвать. ${description}. ${term}. ${permission.id}`}
+                    onClick={(event) => {
+                      void saveRevocation(
+                        revocationMoment || evaluationTime || "",
+                        event.currentTarget,
+                      );
+                    }}
+                  >
+                    Отозвать
                   </Button>
                 )}
                 {status === "scheduled" && (
@@ -189,16 +214,6 @@ export const PermissionsPanel = ({
                       setEditing({ permission, date: event.currentTarget.value })
                     }
                   />
-                  <TextInput
-                    type="datetime-local"
-                    label="Точный момент отзыва"
-                    data-testid="permission-revoked-at"
-                    description="Если точное время и дата не указаны, используется момент проверки"
-                    value={edit.moment ?? ""}
-                    onChange={(event) =>
-                      setEditing({ permission, date: "", moment: event.currentTarget.value })
-                    }
-                  />
                   {edit.error && (
                     <Text role="alert" c="red">
                       {edit.error}
@@ -209,10 +224,7 @@ export const PermissionsPanel = ({
                       size="xs"
                       data-testid="permission-revoke-confirm"
                       onClick={(event) => {
-                        void saveRevocation(
-                          edit.moment || edit.date || evaluationTime || "",
-                          event.currentTarget,
-                        );
+                        void saveRevocation(edit.date || evaluationTime || "", event.currentTarget);
                       }}
                     >
                       Сохранить дату отзыва
@@ -312,7 +324,11 @@ export const PermissionsPanel = ({
         )}
         {typeof result === "string" && (
           <Text component="output" data-testid="permission-message">
-            {result === "exists" ? "Это разрешение уже выдано" : "Разрешение выдано"}
+            {result === "revoked"
+              ? "Разрешение отозвано"
+              : result === "exists"
+                ? "Это разрешение уже выдано"
+                : "Разрешение выдано"}
           </Text>
         )}
       </Stack>

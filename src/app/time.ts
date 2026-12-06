@@ -41,17 +41,26 @@ export const startAfterLocalDay = (value: string): Date => {
 };
 
 const formatDate = (instant: Date): string => instant.toLocaleDateString("ru-RU");
-const formatDateTime = (instant: Date): string => instant.toLocaleString("ru-RU");
-const atMidnight = (instant: Date): boolean =>
-  instant.getHours() === 0 &&
-  instant.getMinutes() === 0 &&
-  instant.getSeconds() === 0 &&
-  instant.getMilliseconds() === 0;
+const formatDateTime = (instant: Date): string =>
+  instant.toLocaleString("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    fractionalSecondDigits: instant.getMilliseconds() ? 3 : undefined,
+    timeZoneName: "longOffset",
+  });
+const atFirstMidnight = (instant: Date): boolean =>
+  instant.getFullYear() > 0 &&
+  new Date(`${localDate(instant)}T00:00:00`).getTime() === instant.getTime() &&
+  instant.getHours() === 0;
 
 export const formatValidity = (validity: { startsAt: string; endsBefore: string }): string => {
   const start = new Date(validity.startsAt);
   const end = new Date(validity.endsBefore);
-  if (atMidnight(start) && atMidnight(end)) {
+  if (atFirstMidnight(start) && atFirstMidnight(end)) {
     return `${formatDate(start)} – ${formatDate(new Date(end.getTime() - 1))}`;
   }
   return `${formatDateTime(start)} – до ${formatDateTime(end)}`;

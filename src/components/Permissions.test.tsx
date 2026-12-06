@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { exportConfig } from "../app/config-file";
 import { seedConfig } from "../app/seed";
-import { STORAGE_KEY } from "../app/storage";
+import { STORAGE_KEY, VERSIONED_STORAGE_KEY } from "../app/storage";
 import { App } from "./App";
 
 const renderApp = () =>
@@ -58,6 +58,8 @@ it("сохраняет договор Северной после перезаг
         },
       ],
     });
+    // Открытая до обновления вкладка записывает устаревшую версию 1.
+    localStorage.setItem(STORAGE_KEY, exportConfig(seedConfig));
     firstRun.unmount();
     const reloaded = renderApp();
     await events.selectOptions(screen.getByLabelText("Группа", { exact: true }), "Северная");
@@ -82,7 +84,7 @@ it("сохраняет договор Северной после перезаг
     renderApp();
     await upload(file);
     await screen.findByTestId("import-status");
-    expect(localStorage.getItem(STORAGE_KEY)).toBe(file);
+    expect(localStorage.getItem(VERSIONED_STORAGE_KEY)).toBe(file);
   } finally {
     vi.unstubAllEnvs();
   }
@@ -102,7 +104,7 @@ describe("редактирование разрешений", () => {
         fireEvent.change(screen.getByLabelText("Дата окончания"), { target: { value: date } });
       };
       const grant = () => events.click(screen.getByRole("button", { name: "Выдать" }));
-      const saved = () => JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}");
+      const saved = () => JSON.parse(localStorage.getItem(VERSIONED_STORAGE_KEY) ?? "{}");
       setDates("2018-11-04");
       await grant();
       expect(saved().permissions.at(-1).validity).toEqual({
@@ -164,7 +166,11 @@ describe("редактирование разрешений", () => {
 
     fireEvent.change(last, { target: { value: "2090-12-20" } });
     await events.click(grant);
-    await events.click(within(issued).getByRole("button", { name: "Удалить" }));
+    await events.click(
+      within(issued).getByRole("button", {
+        name: /Удалить.*Поддержка.*Репозиторий.*07\.12\.2090/,
+      }),
+    );
     expect(screen.queryByTestId("permission-item-p6")).not.toBeInTheDocument();
     expect(screen.getByTestId("permission-item-p7")).toHaveTextContent("20.12.2090");
   });

@@ -54,29 +54,32 @@ export const PermissionsPanel = ({ config, onGrant, onRevoke, timeZone, isExpire
         <Title order={2} size="h3">
           Разрешения
         </Title>
-        {config.permissions.map((permission) => (
-          <Group
-            key={permission.id}
-            justify="space-between"
-            data-testid={`permission-item-${permission.id}`}
-          >
-            <div>
-              <Text>{describePermission(permission, config)}</Text>
-              <Text size="sm">
-                {permission.validity ? formatValidity(permission.validity) : "Бессрочно"}
-              </Text>
-              {isExpired(permission) && <Text size="sm">Истекло</Text>}
-            </div>
-            <Button
-              variant="default"
-              size="xs"
-              data-testid={`permission-remove-${permission.id}`}
-              onClick={() => onRevoke(permission.id)}
+        {config.permissions.map((permission) => {
+          const description = describePermission(permission, config);
+          const term = permission.validity ? formatValidity(permission.validity) : "Бессрочно";
+          return (
+            <Group
+              key={permission.id}
+              justify="space-between"
+              data-testid={`permission-item-${permission.id}`}
             >
-              Удалить
-            </Button>
-          </Group>
-        ))}
+              <div>
+                <Text>{description}</Text>
+                <Text size="sm">{term}</Text>
+                {isExpired(permission) && <Text size="sm">Истекло</Text>}
+              </div>
+              <Button
+                variant="default"
+                size="xs"
+                data-testid={`permission-remove-${permission.id}`}
+                aria-label={`Удалить разрешение ${permission.id}. ${description}. ${term}`}
+                onClick={() => onRevoke(permission.id)}
+              >
+                Удалить
+              </Button>
+            </Group>
+          );
+        })}
         <Group align="flex-end">
           <NativeSelect
             label="Кому выдать"

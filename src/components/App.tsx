@@ -27,10 +27,12 @@ const AccessDecision = ({
   result,
   config,
   current = false,
+  message,
 }: {
   result: AccessResult | null;
   config: Config;
   current?: boolean;
+  message?: string;
 }) => {
   const sources =
     result?.sources.map((source) => ({
@@ -43,12 +45,19 @@ const AccessDecision = ({
   }
   return (
     <>
-      <Text data-testid={current ? "access-result" : undefined} fw={600}>
-        {result === null
-          ? "Выберите сотрудника и сервис"
-          : result.granted
-            ? "Доступ есть"
-            : "Доступа нет"}
+      <Text
+        component="output"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid={current ? "access-result" : undefined}
+        fw={600}
+      >
+        {message ??
+          (result === null
+            ? "Выберите сотрудника и сервис"
+            : result.granted
+              ? "Доступ есть"
+              : "Доступа нет")}
       </Text>
       {result?.granted && (
         <List data-testid={current ? "access-sources" : undefined} mt="sm">
@@ -190,8 +199,11 @@ export const App = () => {
                         error={error}
                         onChange={(event) => setDate(event.currentTarget.value)}
                       />
-                      {!date && <Text>Введите дату</Text>}
-                      {date && !error && <AccessDecision result={result} config={config} />}
+                      <AccessDecision
+                        result={result}
+                        config={config}
+                        message={error ? "" : !date ? "Введите дату" : undefined}
+                      />
                     </Stack>
                   </Paper>
                 );

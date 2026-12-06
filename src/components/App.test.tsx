@@ -129,6 +129,38 @@ it("показывает разные решения, сроки одноимё�
   }
 });
 
+it("различает источники одной группы со сроками, отличающимися на миллисекунды", async () => {
+  vi.stubEnv("TZ", "UTC");
+  try {
+    renderApp();
+    await importConfig({
+      ...seedConfig,
+      permissions: ["100", "200"].map((fraction) => ({
+        id: fraction,
+        subject: { type: "group", id: "development" },
+        serviceId: "repository",
+        validity: {
+          startsAt: `2026-12-07T10:00:00.${fraction}Z`,
+          endsBefore: "2026-12-21T00:00:00.000Z",
+        },
+      })),
+    });
+    await pick("Вера Лисицына", "Репозиторий");
+    await userEvent
+      .setup()
+      .selectOptions(screen.getByLabelText("Режим проверки"), "Первый и последний день");
+    fireEvent.change(screen.getByLabelText("Первый день"), { target: { value: "2026-12-08" } });
+    const result = screen.getByRole("region", { name: "Результат на первый день" });
+    const sources = within(result).getAllByRole("listitem");
+    expect(sources[0].textContent).not.toBe(sources[1].textContent);
+    expect(screen.getByTestId("permission-item-100").textContent).not.toBe(
+      screen.getByTestId("permission-item-200").textContent,
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it("обновляет текущий доступ и статус на границе срока и при возвращении во вкладку", () => {
   vi.stubEnv("TZ", "UTC");
   vi.useFakeTimers();
@@ -154,6 +186,7 @@ it("обновляет текущий доступ и статус на гран
     fireEvent.change(screen.getByLabelText("Сервис"), { target: { value: "repository" } });
     const current = screen.getByTestId("access-result");
     const permission = screen.getByTestId("permission-item-p3");
+    expect(screen.getByRole("status")).toBe(current);
     expect(current).toHaveTextContent("Доступа нет");
     act(() => vi.advanceTimersByTime(1_000));
     expect(current).toHaveTextContent("Доступ есть");
@@ -167,6 +200,20 @@ it("обновляет текущий доступ и статус на гран
     act(() => document.dispatchEvent(new Event("visibilitychange")));
     expect(current).toHaveTextContent("Доступ есть");
     expect(permission).not.toHaveTextContent("Истекло");
+
+    vi.setSystemTime(new Date("2026-12-21T00:01:00.000Z"));
+    act(() => vi.advanceTimersByTime(30_000));
+    expect(current).toHaveTextContent("Доступа нет");
+    vi.setSystemTime(new Date("2026-12-20T12:00:00.000Z"));
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+
+    vi.setSystemTime(new Date("2026-12-21T00:01:00.000Z"));
+    fireEvent.change(screen.getByLabelText("Сервис"), { target: { value: "mail" } });
+    fireEvent.change(screen.getByLabelText("Сервис"), { target: { value: "repository" } });
+    expect(current).toHaveTextContent("Доступа нет");
+    expect(permission).toHaveTextContent("Истекло");
+    vi.setSystemTime(new Date("2026-12-20T12:00:00.000Z"));
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
 
     fireEvent.change(screen.getByLabelText("Режим проверки"), { target: { value: "dates" } });
     fireEvent.change(screen.getByLabelText("Первый день"), { target: { value: "2026-12-07" } });
@@ -200,7 +247,9 @@ it("пересчитывает обе введённые даты при имп�
   const last = screen.getByLabelText("Последний день");
   const firstCard = screen.getByRole("region", { name: "Результат на первый день" });
   const lastCard = screen.getByRole("region", { name: "Результат на последний день" });
+  const firstStatus = within(firstCard).getByRole("status");
   fireEvent.change(first, { target: { value: "2026-12-07" } });
+  expect(within(firstCard).getByRole("status")).toBe(firstStatus);
   expect(firstCard).toHaveTextContent("Доступа нет");
   expect(lastCard).toHaveTextContent("Введите дату");
   fireEvent.change(last, { target: { value: "2026-12-20" } });

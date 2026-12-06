@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { calculateAccess } from "../domain/access";
 import type { AccessResult } from "../domain/access";
 import type { Config, Permission, PermissionValidity, Subject } from "../domain/model";
@@ -39,7 +39,7 @@ export type Simulator = {
 // обращается к хранилищу браузера. Момент расчёта берётся здесь, модуль расчёта часы не читает.
 export const useSimulator = (): Simulator => {
   const [config, setConfig] = useState<Config>(() => loadConfig(window.localStorage));
-  const [now, setNow] = useState(() => new Date());
+  const [, refreshAccess] = useReducer((revision: number) => revision + 1, 0);
   const { permissions } = config;
 
   useEffect(() => {
@@ -49,16 +49,16 @@ export const useSimulator = (): Simulator => {
     );
     const refresh = () => {
       window.clearTimeout(timer);
-      const current = new Date();
-      setNow(current);
-      const timestamp = current.getTime();
+      refreshAccess();
+      const timestamp = Date.now();
       const boundary = boundaries.reduce(
         (nearest, candidate) =>
           candidate > timestamp && candidate < nearest ? candidate : nearest,
         Infinity,
       );
-      if (Number.isFinite(boundary)) {
-        timer = window.setTimeout(refresh, Math.min(boundary - timestamp, 2_147_483_647));
+      if (boundaries.length > 0 && document.visibilityState !== "hidden") {
+        // Системное время может измениться, пока вкладка остаётся открытой.
+        timer = window.setTimeout(refresh, Math.min(boundary - timestamp, 30_000));
       }
     };
     refresh();
@@ -81,15 +81,14 @@ export const useSimulator = (): Simulator => {
   function checkAccess(userId: string, serviceId: string): AccessResult;
   function checkAccess(userId: string, serviceId: string, date: string): AccessResult | null;
   function checkAccess(userId: string, serviceId: string, date?: string): AccessResult | null {
-    const at = date === undefined ? now : startOfLocalDay(date);
+    const at = date === undefined ? new Date() : startOfLocalDay(date);
     return at && calculateAccess(config, { userId, serviceId, at });
   }
 
   return {
     config,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    isExpired: ({ validity }) =>
-      Boolean(validity && Date.parse(validity.endsBefore) <= now.getTime()),
+    isExpired: ({ validity }) => Boolean(validity && Date.parse(validity.endsBefore) <= Date.now()),
     checkAccess,
     grantPermission: (subject, serviceId, period) => {
       const subjects = subject.type === "user" ? config.users : config.groups;

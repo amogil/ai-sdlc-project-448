@@ -5,7 +5,7 @@ import { isCanonicalInstant } from "./time";
 
 // Формат выгрузки конфигурации:
 //   {
-//     "version": 1 или 2,
+//     "version": 1, 2 или 3,
 //     "users": [{ "id", "name", "groupIds": [groupId] }],
 //     "groups": [{ "id", "name" }],
 //     "services": [{ "id", "name" }],
@@ -14,6 +14,7 @@ import { isCanonicalInstant } from "./time";
 // Идентификаторы внутри списка уникальны. Разрешения и участие в группах ссылаются на
 // существующие записи, иначе файл отвергается целиком. Версия 2 добавляет к разрешению
 // необязательное поле validity с моментами startsAt и endsBefore в UTC.
+// Версия 3 добавляет validity.revokedFrom. Выгрузка также указывает этот момент в revokedAt.
 
 export const CONFIG_VERSION = 3;
 
@@ -29,7 +30,11 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 export const exportConfig = (config: Config): string => {
   let version = 1;
   if (config.permissions.some(({ validity }) => validity?.revokedFrom !== undefined)) {
-    version = 3;
+    const permissions = config.permissions.map((permission) => {
+      const revokedAt = permission.validity?.revokedFrom;
+      return revokedAt === undefined ? permission : { ...permission, revokedAt };
+    });
+    return JSON.stringify({ version: 3, ...config, permissions }, null, 2);
   } else if (config.permissions.some(({ validity }) => validity !== undefined)) {
     version = 2;
   }
@@ -118,6 +123,15 @@ const readPermission = (
   };
   if (Object.hasOwn(item, "revokedFrom")) {
     errors.push(`${where}: поле revokedFrom должно быть внутри validity`);
+    return null;
+  }
+  if (
+    Object.hasOwn(item, "revokedAt") &&
+    (!isObject(validity) ||
+      !isCanonicalInstant(item.revokedAt) ||
+      item.revokedAt !== validity.revokedFrom)
+  ) {
+    errors.push(`${where}: revokedAt должен совпадать с validity.revokedFrom`);
     return null;
   }
   if (validity === undefined) {

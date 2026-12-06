@@ -25,7 +25,15 @@ describe("экспорт и импорт конфигурации", () => {
     };
     const exported = exportConfig(config);
     expect(JSON.parse(exported).version).toBe(3);
+    const fileWithAlias = JSON.parse(exported);
+    expect(fileWithAlias.permissions[2].revokedAt).toBe(validity.revokedFrom);
     expect(parseConfigFile(exported)).toEqual({ ok: true, config });
+    fileWithAlias.permissions[2].revokedAt = "2026-12-12T00:00:00.000Z";
+    expect(errorsOf(parseConfigFile(JSON.stringify(fileWithAlias)))).toEqual([
+      expect.stringContaining("revokedAt должен совпадать"),
+    ]);
+    delete fileWithAlias.permissions[2].revokedAt;
+    expect(parseConfigFile(JSON.stringify(fileWithAlias))).toEqual({ ok: true, config });
     for (const [version, revokedFrom] of [
       [2, validity.revokedFrom],
       [3, validity.startsAt],
@@ -34,6 +42,7 @@ describe("экспорт и импорт конфигурации", () => {
       [3, "2026-12-11"],
     ]) {
       const file = JSON.parse(exported);
+      delete file.permissions[2].revokedAt;
       file.version = version;
       file.permissions[2].validity.revokedFrom = revokedFrom;
       expect(errorsOf(parseConfigFile(JSON.stringify(file)))).toEqual([

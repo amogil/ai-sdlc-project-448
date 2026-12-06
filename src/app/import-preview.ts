@@ -90,7 +90,7 @@ export type ImportPreview = {
   removed: { id: string; description: string }[];
   changed: { id: string; before: string; after: string }[];
   otherChanges: string[];
-  revocations: string[];
+  revocations: { id: string; description: string }[];
 };
 
 export const buildImportPlan = (
@@ -137,11 +137,14 @@ export const buildImportPlan = (
       ...membershipChanges(current, next, users),
     ],
     revocations: [
-      ...preserved.retained.map((entry) => describeRevocation(entry, next)),
-      ...preserved.detached.map(
-        (entry) =>
-          `${describeRevocation(entry, current)}. Запись отсутствует в результате импорта. Отзыв сохранится для следующих импортов.`,
-      ),
+      ...preserved.retained.map((entry) => ({
+        id: entry.id,
+        description: describeRevocation(entry, next),
+      })),
+      ...preserved.detached.map((entry) => ({
+        id: entry.id,
+        description: `${describeRevocation(entry, current)}. Запись отсутствует в результате импорта. Отзыв сохранится для следующих импортов.`,
+      })),
     ],
   };
   return {

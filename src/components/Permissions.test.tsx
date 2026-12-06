@@ -610,7 +610,9 @@ describe("импорт конфигурации", () => {
     );
     if (!staged.ok) throw new Error(staged.errors.join(", "));
     expect(staged.preview).toMatchObject({ added: [], removed: [], changed: [], otherChanges: [] });
-    expect(staged.preview.revocations).toEqual([expect.stringContaining("Борис Каримов")]);
+    expect(staged.preview.revocations).toEqual([
+      { id: "p3", description: expect.stringContaining("Борис Каримов") },
+    ]);
   });
 
   it("показывает обновлённый отзыв после записи другой вкладкой и требует повторного подтверждения", async () => {
@@ -686,7 +688,9 @@ describe("импорт конфигурации", () => {
       const preview = await screen.findByRole("region", { name: "Предпросмотр импорта" });
       expect(preview).toHaveTextContent("Разрешения без изменений");
       expect(preview).toHaveTextContent("Сохраняемые отзывы");
-      expect(preview).toHaveTextContent("Борис Каримов · Архив · p3 · отзыв с 01.01.2021");
+      expect(within(preview).getByTestId("import-preview-kept-p3")).toHaveTextContent(
+        "Борис Каримов · Архив · p3 · отзыв с 01.01.2021",
+      );
       expect(screen.getByLabelText("Сервис", { exact: true })).toHaveDisplayValue("Репозиторий");
       await events.click(within(preview).getByRole("button", { name: "Применить импорт" }));
       await screen.findByTestId("import-status");
@@ -694,7 +698,7 @@ describe("импорт конфигурации", () => {
       expect(screen.getByLabelText("Сервис", { exact: true })).toHaveDisplayValue("Архив");
       expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
       expect(screen.getByTestId("access-explanation")).toHaveTextContent(
-        "Отозвано · Отзыв с 01.01.2021",
+        "отозвано · Отзыв с 01.01.2021",
       );
       app.unmount();
       renderApp();
@@ -750,7 +754,7 @@ describe("импорт конфигурации", () => {
     await screen.findByTestId("import-status");
     await pickAccess("Борис Каримов", "Репозиторий");
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
-    expect(screen.getByTestId("access-explanation")).toHaveTextContent("Отозвано");
+    expect(screen.getByTestId("access-explanation")).toHaveTextContent("отозвано");
   });
 
   it("сохраняет локальную дату запланированного отзыва и позволяет явно отменить его", async () => {

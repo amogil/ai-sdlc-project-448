@@ -24,7 +24,7 @@ const PermissionChanges = ({
   entries,
 }: {
   title: string;
-  kind: "added" | "removed";
+  kind: "added" | "removed" | "kept";
   entries: PreparedImport["added"];
 }) =>
   entries.length > 0 && (
@@ -33,8 +33,8 @@ const PermissionChanges = ({
         {title}
       </Title>
       <List size="sm">
-        {entries.map(({ id, description }) => (
-          <List.Item key={id} data-testid={`import-preview-${kind}-${id}`}>
+        {entries.map(({ id, description }, index) => (
+          <List.Item key={`${id}-${index}`} data-testid={`import-preview-${kind}-${id}`}>
             {description}
           </List.Item>
         ))}
@@ -172,7 +172,11 @@ export const ConfigTransfer = ({
                 </List>
               </div>
             )}
-            <ChangeList title="Сохраняемые отзывы" entries={preview.revocations} />
+            <PermissionChanges
+              title="Сохраняемые отзывы"
+              kind="kept"
+              entries={preview.revocations}
+            />
             <ChangeList title="Другие изменения" entries={preview.otherChanges} />
             <div aria-live="polite">
               {confirmationNotice && <Text size="sm">{confirmationNotice}</Text>}

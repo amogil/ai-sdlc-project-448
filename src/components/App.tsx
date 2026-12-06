@@ -25,10 +25,10 @@ const describeSource = (source: AccessSource, config: Config): string => {
 };
 
 const statusLabels: Record<PermissionStatus, string> = {
-  active: "Действует",
+  active: "действует",
   upcoming: "ещё не началось",
   expired: "истекло",
-  revoked: "Отозвано",
+  revoked: "отозвано",
 };
 
 const AccessDecision = ({

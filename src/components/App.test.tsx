@@ -173,7 +173,7 @@ it("объясняет отзыв прямого разрешения при д�
     act(() => vi.advanceTimersByTime(1_000));
     expect(current).toHaveTextContent("Доступ есть");
     expect(announcement).toBeInTheDocument();
-    expect(announcement).toHaveTextContent("Отозвано · Отзыв с 11.12.2026");
+    expect(announcement).toHaveTextContent("отозвано · Отзыв с 11.12.2026");
 
     fireEvent.change(screen.getByLabelText("Режим проверки"), { target: { value: "dates" } });
     fireEvent.change(screen.getByLabelText("Первый день"), { target: { value: "2026-12-10" } });
@@ -184,13 +184,13 @@ it("объясняет отзыв прямого разрешения при д�
       expect(card).toHaveTextContent("Доступ есть");
       const [direct, group] = within(card).getAllByRole("listitem");
       expect(direct).toHaveTextContent("Прямое разрешение · 07.12.2026 – 20.12.2026");
-      expect(group).toHaveTextContent("Группа «Северная» · Бессрочно · Действует");
+      expect(group).toHaveTextContent("Группа «Северная» · Бессрочно · действует");
     }
     expect(within(first).getAllByRole("listitem")[0]).toHaveTextContent(
-      "Действует · Предстоящий отзыв с 11.12.2026",
+      "действует · Предстоящий отзыв с 11.12.2026",
     );
     expect(within(last).getAllByRole("listitem")[0]).toHaveTextContent(
-      "Отозвано · Отзыв с 11.12.2026",
+      "отозвано · Отзыв с 11.12.2026",
     );
   } finally {
     app.unmount();
@@ -455,9 +455,9 @@ describe("фильтр сотрудников по группе", () => {
         .getAllByTestId(/^explanation-item-/)
         .map((item) => item.textContent),
     ).toEqual([
-      "Прямое разрешение · Бессрочно · Действует",
-      "Группа «Бухгалтерия» · Бессрочно · Действует",
-      "Группа «Поддержка» · Бессрочно · Действует",
+      "Прямое разрешение · Бессрочно · действует",
+      "Группа «Бухгалтерия» · Бессрочно · действует",
+      "Группа «Поддержка» · Бессрочно · действует",
     ]);
   });
 

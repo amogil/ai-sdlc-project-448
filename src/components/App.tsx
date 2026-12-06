@@ -1,7 +1,17 @@
-import { Container, List, NativeSelect, Paper, Stack, Text, Title } from "@mantine/core";
+import {
+  Container,
+  List,
+  NativeSelect,
+  Paper,
+  SimpleGrid,
+  Stack,
+  Text,
+  TextInput,
+  Title,
+} from "@mantine/core";
 import { useState } from "react";
-import { useSimulator } from "../app";
-import type { AccessSource, Config } from "../app";
+import { formatValidity, useSimulator } from "../app";
+import type { AccessResult, AccessSource, Config } from "../app";
 import { ConfigTransfer } from "./ConfigTransfer";
 import { PermissionsPanel } from "./PermissionsPanel";
 
@@ -13,12 +23,64 @@ const describeSource = (source: AccessSource, config: Config): string => {
   return `Группа «${group?.name ?? source.groupId}»`;
 };
 
+const AccessDecision = ({
+  result,
+  config,
+  current = false,
+}: {
+  result: AccessResult | null;
+  config: Config;
+  current?: boolean;
+}) => {
+  const sources =
+    result?.sources.map((source) => ({
+      ...source,
+      title: describeSource(source, config),
+    })) ?? [];
+  const counts = new Map<string, number>();
+  for (const { title } of sources) {
+    counts.set(title, (counts.get(title) ?? 0) + 1);
+  }
+  return (
+    <>
+      <Text data-testid={current ? "access-result" : undefined} fw={600}>
+        {result === null
+          ? "Выберите сотрудника и сервис"
+          : result.granted
+            ? "Доступ есть"
+            : "Доступа нет"}
+      </Text>
+      {result?.granted && (
+        <List data-testid={current ? "access-sources" : undefined} mt="sm">
+          {sources.map(({ permissionId, title }) => {
+            const validity = config.permissions.find(({ id }) => id === permissionId)?.validity;
+            const term = validity ? formatValidity(validity) : "Бессрочно";
+            const label = (counts.get(title) ?? 0) > 1 ? `${title} · ${term}` : title;
+            return <List.Item key={permissionId}>{label}</List.Item>;
+          })}
+        </List>
+      )}
+    </>
+  );
+};
+
 export const App = () => {
-  const { config, checkAccess, grantPermission, revokePermission, exportJson, importJson } =
-    useSimulator();
+  const {
+    config,
+    timeZone,
+    isExpired,
+    checkAccess,
+    grantPermission,
+    revokePermission,
+    exportJson,
+    importJson,
+  } = useSimulator();
   const [groupId, setGroupId] = useState("");
   const [userId, setUserId] = useState("");
   const [serviceId, setServiceId] = useState("");
+  const [mode, setMode] = useState("now");
+  const [first, setFirst] = useState("");
+  const [last, setLast] = useState("");
 
   const selectedGroupId = config.groups.some((group) => group.id === groupId) ? groupId : "";
   if (selectedGroupId !== groupId) {
@@ -39,8 +101,7 @@ export const App = () => {
     setServiceId(selectedServiceId);
   }
 
-  const result =
-    selectedUserId && selectedServiceId ? checkAccess(selectedUserId, selectedServiceId) : null;
+  const ready = Boolean(selectedUserId && selectedServiceId);
 
   return (
     <Container size="sm" py="xl">
@@ -78,23 +139,73 @@ export const App = () => {
             ...config.services.map((service) => ({ value: service.id, label: service.name })),
           ]}
         />
-        <Paper withBorder p="md">
-          <Text data-testid="access-result" fw={600}>
-            {result === null
-              ? "Выберите сотрудника и сервис"
-              : result.granted
-                ? "Доступ есть"
-                : "Доступа нет"}
-          </Text>
-          {result?.granted && (
-            <List data-testid="access-sources" mt="sm">
-              {result.sources.map((source) => (
-                <List.Item key={source.permissionId}>{describeSource(source, config)}</List.Item>
-              ))}
-            </List>
-          )}
-        </Paper>
-        <PermissionsPanel config={config} onGrant={grantPermission} onRevoke={revokePermission} />
+        <NativeSelect
+          label="Режим проверки"
+          value={mode}
+          onChange={(event) => setMode(event.currentTarget.value)}
+          data={[
+            { value: "now", label: "Сейчас" },
+            { value: "dates", label: "Первый и последний день" },
+          ]}
+        />
+        {mode === "now" ? (
+          <Paper withBorder p="md">
+            <AccessDecision
+              current
+              result={ready ? checkAccess(selectedUserId, selectedServiceId) : null}
+              config={config}
+            />
+          </Paper>
+        ) : (
+          <>
+            <Text size="sm">Начало дня, часовой пояс {timeZone}</Text>
+            <SimpleGrid cols={2} spacing="sm">
+              {[
+                {
+                  label: "Первый день",
+                  region: "Результат на первый день",
+                  date: first,
+                  setDate: setFirst,
+                },
+                {
+                  label: "Последний день",
+                  region: "Результат на последний день",
+                  date: last,
+                  setDate: setLast,
+                },
+              ].map(({ label, region, date, setDate }) => {
+                const result =
+                  ready && date ? checkAccess(selectedUserId, selectedServiceId, date) : null;
+                const error =
+                  ready && date && !result
+                    ? "Эта дата не существует в часовом поясе браузера"
+                    : undefined;
+                return (
+                  <Paper key={label} component="section" aria-label={region} withBorder p="sm">
+                    <Stack gap="xs">
+                      <TextInput
+                        type="date"
+                        label={label}
+                        value={date}
+                        error={error}
+                        onChange={(event) => setDate(event.currentTarget.value)}
+                      />
+                      {!date && <Text>Введите дату</Text>}
+                      {date && !error && <AccessDecision result={result} config={config} />}
+                    </Stack>
+                  </Paper>
+                );
+              })}
+            </SimpleGrid>
+          </>
+        )}
+        <PermissionsPanel
+          config={config}
+          timeZone={timeZone}
+          isExpired={isExpired}
+          onGrant={grantPermission}
+          onRevoke={revokePermission}
+        />
         <ConfigTransfer exportJson={exportJson} onImport={importJson} />
       </Stack>
     </Container>

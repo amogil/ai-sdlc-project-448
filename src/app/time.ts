@@ -1,0 +1,66 @@
+const localDate = (instant: Date): string => {
+  const year = String(instant.getFullYear()).padStart(4, "0");
+  const month = String(instant.getMonth() + 1).padStart(2, "0");
+  const day = String(instant.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+const firstInstantOfDay = (candidate: Date): Date => {
+  const date = localDate(candidate);
+  let upper = candidate.getTime();
+  const elapsed =
+    ((candidate.getHours() * 60 + candidate.getMinutes()) * 60 + candidate.getSeconds()) * 1_000 +
+    candidate.getMilliseconds();
+  // При пропущенной полуночи Date сдвигает время на размер скачка.
+  // Переход мог начаться накануне, поэтому находим первый момент новой даты.
+  let lower = upper - elapsed - 1;
+  while (upper - lower > 1) {
+    const middle = lower + Math.floor((upper - lower) / 2);
+    if (localDate(new Date(middle)) === date) {
+      upper = middle;
+    } else {
+      lower = middle;
+    }
+  }
+  return new Date(upper);
+};
+
+export const startOfLocalDay = (value: string): Date | null => {
+  if (!/^\d{4}-\d\d-\d\d$/.test(value)) {
+    return null;
+  }
+  const start = new Date(`${value}T00:00:00`);
+  return localDate(start) === value ? firstInstantOfDay(start) : null;
+};
+
+export const startAfterLocalDay = (value: string): Date => {
+  // Сначала меняем календарную дату, затем независимо вычисляем местную границу.
+  const next = new Date(`${value}T00:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return firstInstantOfDay(new Date(next.toISOString().slice(0, -1)));
+};
+
+const formatDate = (instant: Date): string => instant.toLocaleDateString("ru-RU");
+const formatDateTime = (instant: Date): string => instant.toLocaleString("ru-RU");
+const atMidnight = (instant: Date): boolean =>
+  instant.getHours() === 0 &&
+  instant.getMinutes() === 0 &&
+  instant.getSeconds() === 0 &&
+  instant.getMilliseconds() === 0;
+
+export const formatValidity = (validity: { startsAt: string; endsBefore: string }): string => {
+  const start = new Date(validity.startsAt);
+  const end = new Date(validity.endsBefore);
+  if (atMidnight(start) && atMidnight(end)) {
+    return `${formatDate(start)} – ${formatDate(new Date(end.getTime() - 1))}`;
+  }
+  return `${formatDateTime(start)} – до ${formatDateTime(end)}`;
+};
+
+export const isCanonicalInstant = (value: unknown): value is string => {
+  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)) {
+    return false;
+  }
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value;
+};

@@ -1,7 +1,7 @@
 import { MantineProvider } from "@mantine/core";
-import { render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Config } from "../app";
 import { exportConfig } from "../app/config-file";
 import { seedConfig } from "../app/seed";
@@ -66,6 +66,160 @@ const importConfig = async (config: Config) => {
   await userEvent.setup().upload(screen.getByLabelText("Импортировать конфигурацию"), file);
   await screen.findByText("Конфигурация заменена");
 };
+
+it("показывает разные решения, сроки одноимённых источников и ошибку только для пропущенной даты", () => {
+  vi.stubEnv("TZ", "Pacific/Apia");
+  try {
+    const localMidnight = (date: string) => new Date(`${date}T00:00:00`).toISOString();
+    localStorage.setItem(
+      STORAGE_KEY,
+      exportConfig({
+        ...seedConfig,
+        groups: [...seedConfig.groups, { id: "north", name: "Северная" }],
+        users: [{ id: "contractor", name: "Подрядчик", groupIds: ["north"] }],
+        permissions: [
+          {
+            id: "north-1",
+            subject: { type: "group", id: "north" },
+            serviceId: "repository",
+            validity: {
+              startsAt: localMidnight("2026-12-07"),
+              endsBefore: localMidnight("2026-12-21"),
+            },
+          },
+          {
+            id: "north-2",
+            subject: { type: "group", id: "north" },
+            serviceId: "repository",
+            validity: {
+              startsAt: localMidnight("2026-12-14"),
+              endsBefore: localMidnight("2026-12-21"),
+            },
+          },
+        ],
+      }),
+    );
+    renderApp();
+    fireEvent.change(screen.getByLabelText("Сотрудник"), { target: { value: "contractor" } });
+    fireEvent.change(screen.getByLabelText("Сервис"), { target: { value: "repository" } });
+    fireEvent.change(screen.getByLabelText("Режим проверки"), { target: { value: "dates" } });
+    const first = screen.getByLabelText("Первый день");
+    const last = screen.getByLabelText("Последний день");
+    const firstCard = screen.getByRole("region", { name: "Результат на первый день" });
+    const lastCard = screen.getByRole("region", { name: "Результат на последний день" });
+    fireEvent.change(first, { target: { value: "2026-12-07" } });
+    fireEvent.change(last, { target: { value: "2026-12-21" } });
+    expect(firstCard).toHaveTextContent("Доступ есть");
+    expect(firstCard).toHaveTextContent("Северная");
+    expect(lastCard).toHaveTextContent("Доступа нет");
+    expect(within(lastCard).queryByRole("listitem")).not.toBeInTheDocument();
+
+    fireEvent.change(first, { target: { value: "2026-12-15" } });
+    const sources = within(firstCard).getAllByRole("listitem");
+    expect(sources).toHaveLength(2);
+    expect(sources[0]).toHaveTextContent("07.12.2026 – 20.12.2026");
+    expect(sources[1]).toHaveTextContent("14.12.2026 – 20.12.2026");
+
+    fireEvent.change(last, { target: { value: "2011-12-30" } });
+    expect(lastCard).toHaveTextContent(/дата не существует/i);
+    expect(lastCard).not.toHaveTextContent(/Доступ/);
+    expect(firstCard).toHaveTextContent("Доступ есть");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("обновляет текущий доступ и статус на границе срока и при возвращении во вкладку", () => {
+  vi.stubEnv("TZ", "UTC");
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-06T23:59:59.000Z"));
+  localStorage.setItem(
+    STORAGE_KEY,
+    exportConfig({
+      ...seedConfig,
+      permissions: [
+        {
+          ...seedConfig.permissions[2],
+          validity: {
+            startsAt: "2026-12-07T00:00:00.000Z",
+            endsBefore: "2026-12-21T00:00:00.000Z",
+          },
+        },
+      ],
+    }),
+  );
+  const app = renderApp();
+  try {
+    fireEvent.change(screen.getByLabelText("Сотрудник"), { target: { value: "boris" } });
+    fireEvent.change(screen.getByLabelText("Сервис"), { target: { value: "repository" } });
+    const current = screen.getByTestId("access-result");
+    const permission = screen.getByTestId("permission-item-p3");
+    expect(current).toHaveTextContent("Доступа нет");
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(current).toHaveTextContent("Доступ есть");
+    expect(screen.getByTestId("access-sources")).toHaveTextContent("Прямое разрешение");
+    act(() => vi.advanceTimersByTime(14 * 24 * 60 * 60 * 1_000));
+    expect(current).toHaveTextContent("Доступа нет");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+    expect(permission).toHaveTextContent("Истекло");
+
+    vi.setSystemTime(new Date("2026-12-20T12:00:00.000Z"));
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    expect(current).toHaveTextContent("Доступ есть");
+    expect(permission).not.toHaveTextContent("Истекло");
+
+    fireEvent.change(screen.getByLabelText("Режим проверки"), { target: { value: "dates" } });
+    fireEvent.change(screen.getByLabelText("Первый день"), { target: { value: "2026-12-07" } });
+    fireEvent.change(screen.getByLabelText("Последний день"), { target: { value: "2026-12-20" } });
+    act(() => vi.advanceTimersByTime(12 * 60 * 60 * 1_000));
+    expect(permission).toHaveTextContent("Истекло");
+    expect(screen.getByRole("region", { name: "Результат на первый день" })).toHaveTextContent(
+      "Доступ есть",
+    );
+    expect(screen.getByRole("region", { name: "Результат на последний день" })).toHaveTextContent(
+      "Доступ есть",
+    );
+  } finally {
+    app.unmount();
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  }
+});
+
+it("пересчитывает обе введённые даты при импорте и сохраняет выбор сотрудника и сервиса", async () => {
+  const events = userEvent.setup();
+  renderApp();
+  await pick("Вера Лисицына", "Учёт");
+  const mode = screen.getByLabelText("Режим проверки");
+  expect(mode).toHaveDisplayValue("Сейчас");
+  await events.selectOptions(mode, "Первый и последний день");
+  expect(
+    screen.getByText(Intl.DateTimeFormat().resolvedOptions().timeZone, { exact: false }),
+  ).toBeInTheDocument();
+  const first = screen.getByLabelText("Первый день");
+  const last = screen.getByLabelText("Последний день");
+  const firstCard = screen.getByRole("region", { name: "Результат на первый день" });
+  const lastCard = screen.getByRole("region", { name: "Результат на последний день" });
+  fireEvent.change(first, { target: { value: "2026-12-07" } });
+  expect(firstCard).toHaveTextContent("Доступа нет");
+  expect(lastCard).toHaveTextContent("Введите дату");
+  fireEvent.change(last, { target: { value: "2026-12-20" } });
+  await importConfig({
+    ...seedConfig,
+    permissions: [
+      ...seedConfig.permissions,
+      { id: "vera-ledger", subject: { type: "user", id: "vera" }, serviceId: "ledger" },
+    ],
+  });
+  expect(firstCard).toHaveTextContent("Доступ есть");
+  expect(lastCard).toHaveTextContent("Доступ есть");
+  expect(first).toHaveValue("2026-12-07");
+  expect(last).toHaveValue("2026-12-20");
+  expect(screen.getByLabelText("Сотрудник")).toHaveDisplayValue("Вера Лисицына");
+  expect(screen.getByLabelText("Сервис")).toHaveDisplayValue("Учёт");
+  await events.selectOptions(mode, "Сейчас");
+  expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+});
 
 const employeeNames = () =>
   within(screen.getByRole("combobox", { name: "Сотрудник" }))

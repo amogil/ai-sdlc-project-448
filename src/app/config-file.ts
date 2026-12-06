@@ -1,18 +1,19 @@
 import type { Config, Group, Permission, Service, User } from "../domain/model";
+import { isCanonicalInstant } from "./time";
 
 // Формат файла конфигурации (JSON, одинаковый для экспорта, импорта и хранения в браузере):
 //   {
-//     "version": 1,                                   целое число
+//     "version": 1 или 2,
 //     "users": [{ "id", "name", "groupIds": [groupId] }],
 //     "groups": [{ "id", "name" }],
 //     "services": [{ "id", "name" }],
 //     "permissions": [{ "id", "subject": { "type": "user" | "group", "id" }, "serviceId" }]
 //   }
 // Идентификаторы внутри списка уникальны. Разрешения и участие в группах ссылаются на
-// существующие записи, иначе файл отвергается целиком. Неизвестные поля игнорируются: новые
-// поля добавляются как необязательные, версия растёт только при несовместимой правке.
+// существующие записи, иначе файл отвергается целиком. Версия 2 добавляет к разрешению
+// необязательное поле validity с моментами startsAt и endsBefore в UTC.
 
-export const CONFIG_VERSION = 1;
+export const CONFIG_VERSION = 2;
 
 export type ParseResult = { ok: true; config: Config } | { ok: false; errors: string[] };
 
@@ -23,8 +24,10 @@ const isObject = (value: unknown): value is Json =>
 
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 
-export const exportConfig = (config: Config): string =>
-  JSON.stringify({ version: CONFIG_VERSION, ...config }, null, 2);
+export const exportConfig = (config: Config): string => {
+  const version = config.permissions.some(({ validity }) => validity !== undefined) ? 2 : 1;
+  return JSON.stringify({ version, ...config }, null, 2);
+};
 
 const readList = <T>(
   root: Json,
@@ -86,8 +89,13 @@ const readUser = (item: Json, where: string, errors: string[]): User => {
   };
 };
 
-const readPermission = (item: Json, where: string, errors: string[]): Permission | null => {
-  const { subject } = item;
+const readPermission = (
+  item: Json,
+  where: string,
+  errors: string[],
+  version: number,
+): Permission | null => {
+  const { subject, validity } = item;
   if (!isObject(subject)) {
     errors.push(`${where}: поле subject должно быть объектом`);
     return null;
@@ -96,11 +104,28 @@ const readPermission = (item: Json, where: string, errors: string[]): Permission
     errors.push(`${where}: тип субъекта должен быть user или group`);
     return null;
   }
-  return {
+  const permission: Permission = {
     id: readText(item, "id", where, errors),
     subject: { type: subject.type, id: readText(subject, "id", `${where}.subject`, errors) },
     serviceId: readText(item, "serviceId", where, errors),
   };
+  if (validity === undefined) {
+    return permission;
+  }
+  if (version !== 2) {
+    errors.push(`${where}: поле validity доступно только в версии 2`);
+    return null;
+  }
+  if (!isObject(validity)) {
+    errors.push(`${where}: поле validity должно быть объектом`);
+    return null;
+  }
+  const { startsAt, endsBefore } = validity;
+  if (!isCanonicalInstant(startsAt) || !isCanonicalInstant(endsBefore) || startsAt >= endsBefore) {
+    errors.push(`${where}: validity должен содержать границы UTC в порядке начала и окончания`);
+    return null;
+  }
+  return { ...permission, validity: { startsAt, endsBefore } };
 };
 
 const checkReferences = (config: Config, source: Json, errors: string[]): void => {
@@ -160,7 +185,9 @@ export const parseConfigFile = (text: string): ParseResult => {
     users: readList(root, "users", errors, readUser),
     groups: readList(root, "groups", errors, readNamed),
     services: readList(root, "services", errors, readNamed),
-    permissions: readList(root, "permissions", errors, readPermission),
+    permissions: readList(root, "permissions", errors, (item, where, errors) =>
+      readPermission(item, where, errors, version),
+    ),
   };
   if (errors.length > 0) {
     return { ok: false, errors };

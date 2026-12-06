@@ -27,6 +27,37 @@ const config: Config = {
 const at = new Date("2026-10-06T12:00:00Z");
 
 describe("calculateAccess", () => {
+  it("учитывает оба вида разрешений только внутри их точных границ", () => {
+    const validity = {
+      startsAt: "2026-12-07T00:00:00.000Z",
+      endsBefore: "2026-12-21T00:00:00.000Z",
+    };
+    const timed = {
+      ...config,
+      permissions: config.permissions.map((permission) =>
+        permission.serviceId === "mail" ? { ...permission, validity } : permission,
+      ),
+    };
+    const check = (instant: string) =>
+      calculateAccess(timed, { userId: "anna", serviceId: "mail", at: new Date(instant) });
+    const active = {
+      granted: true,
+      sources: [
+        { kind: "direct", permissionId: "p4" },
+        { kind: "group", permissionId: "p3", groupId: "support" },
+      ],
+    };
+
+    expect(check("2026-12-06T23:59:59.999Z")).toEqual({ granted: false, sources: [] });
+    expect(check(validity.startsAt)).toEqual(active);
+    expect(check("2026-12-20T23:59:59.999Z")).toEqual(active);
+    expect(check(validity.endsBefore)).toEqual({ granted: false, sources: [] });
+    timed.permissions = timed.permissions.map((permission) =>
+      permission.id === "p3" ? config.permissions[2]! : permission,
+    );
+    expect(check(validity.endsBefore)).toEqual({ granted: true, sources: [active.sources[1]] });
+  });
+
   it("даёт доступ по прямому разрешению", () => {
     const result = calculateAccess(config, { userId: "boris", serviceId: "ledger", at });
 

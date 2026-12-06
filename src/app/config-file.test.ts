@@ -11,11 +11,26 @@ const parseWith = (change: (file: Record<string, any>) => void) => {
 const errorsOf = (result: ReturnType<typeof parseConfigFile>) => (result.ok ? [] : result.errors);
 
 describe("экспорт и импорт конфигурации", () => {
-  it("пишет в файл целочисленную версию формата", () => {
+  it("выбирает версию по наличию срока и восстанавливает точные границы", () => {
     const file = JSON.parse(exportConfig(seedConfig));
+    const timed = {
+      ...seedConfig,
+      permissions: [
+        ...seedConfig.permissions,
+        {
+          ...seedConfig.permissions[0],
+          id: "temporary",
+          validity: {
+            startsAt: "2026-12-06T23:00:00.000Z",
+            endsBefore: "2026-12-20T23:00:00.000Z",
+          },
+        },
+      ],
+    };
 
-    expect(file.version).toBe(CONFIG_VERSION);
-    expect(Number.isInteger(file.version)).toBe(true);
+    expect(file.version).toBe(1);
+    expect(JSON.parse(exportConfig(timed)).version).toBe(2);
+    expect(parseConfigFile(exportConfig(timed))).toEqual({ ok: true, config: timed });
   });
 
   it("возвращает ту же конфигурацию после экспорта и импорта", () => {

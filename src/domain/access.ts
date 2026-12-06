@@ -16,8 +16,11 @@ export type AccessResult = { granted: boolean; sources: AccessSource[] };
 export const calculateAccess = (config: Config, query: AccessQuery): AccessResult => {
   const user = config.users.find((candidate) => candidate.id === query.userId);
   const groupIds = user?.groupIds ?? [];
+  const at = query.at.getTime();
   const forService = config.permissions.filter(
-    (permission) => permission.serviceId === query.serviceId,
+    ({ serviceId, validity }) =>
+      serviceId === query.serviceId &&
+      (!validity || (Date.parse(validity.startsAt) <= at && at < Date.parse(validity.endsBefore))),
   );
 
   const direct: AccessSource[] = forService

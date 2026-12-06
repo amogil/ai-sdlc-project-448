@@ -1,11 +1,14 @@
-import { Button, Group, NativeSelect, Paper, Stack, Text, Title } from "@mantine/core";
+import { Button, Group, NativeSelect, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
 import { useState } from "react";
-import type { Config, GrantResult, Permission, Subject } from "../app";
+import { formatValidity } from "../app";
+import type { Config, GrantPeriod, GrantResult, Permission, Subject } from "../app";
 
 type Props = {
   config: Config;
-  onGrant: (subject: Subject, serviceId: string) => GrantResult;
+  onGrant: (subject: Subject, serviceId: string, period: GrantPeriod) => GrantResult;
   onRevoke: (permissionId: string) => void;
+  timeZone: string;
+  isExpired: (permission: Permission) => boolean;
 };
 
 const subjectName = (subject: Subject, config: Config): string => {
@@ -22,24 +25,27 @@ const describePermission = (permission: Permission, config: Config): string => {
 };
 
 const toSubject = (value: string): Subject | null => {
-  const [type, id] = value.split(":");
+  const separator = value.indexOf(":");
+  const type = value.slice(0, separator);
+  const id = value.slice(separator + 1);
   return (type === "user" || type === "group") && id ? { type, id } : null;
 };
 
-export const PermissionsPanel = ({ config, onGrant, onRevoke }: Props) => {
+export const PermissionsPanel = ({ config, onGrant, onRevoke, timeZone, isExpired }: Props) => {
   const [subjectValue, setSubjectValue] = useState("");
   const [serviceId, setServiceId] = useState("");
-  const [message, setMessage] = useState("");
+  const [kind, setKind] = useState("");
+  const [first, setFirst] = useState("");
+  const [last, setLast] = useState("");
+  const [result, setResult] = useState<GrantResult>();
 
   const subject = toSubject(subjectValue);
 
   const grant = () => {
-    if (!subject || !serviceId) {
+    if (!subject || !serviceId || (kind !== "temporary" && kind !== "permanent")) {
       return;
     }
-    setMessage(
-      onGrant(subject, serviceId) === "exists" ? "Это разрешение уже выдано" : "Разрешение выдано",
-    );
+    setResult(onGrant(subject, serviceId, kind === "temporary" ? { kind, first, last } : { kind }));
   };
 
   return (
@@ -48,23 +54,32 @@ export const PermissionsPanel = ({ config, onGrant, onRevoke }: Props) => {
         <Title order={2} size="h3">
           Разрешения
         </Title>
-        {config.permissions.map((permission) => (
-          <Group
-            key={permission.id}
-            justify="space-between"
-            data-testid={`permission-item-${permission.id}`}
-          >
-            <Text>{describePermission(permission, config)}</Text>
-            <Button
-              variant="default"
-              size="xs"
-              data-testid={`permission-remove-${permission.id}`}
-              onClick={() => onRevoke(permission.id)}
+        {config.permissions.map((permission) => {
+          const description = describePermission(permission, config);
+          const term = permission.validity ? formatValidity(permission.validity) : "Бессрочно";
+          return (
+            <Group
+              key={permission.id}
+              justify="space-between"
+              data-testid={`permission-item-${permission.id}`}
             >
-              Удалить
-            </Button>
-          </Group>
-        ))}
+              <div>
+                <Text>{description}</Text>
+                <Text size="sm">{term}</Text>
+                {isExpired(permission) && <Text size="sm">Истекло</Text>}
+              </div>
+              <Button
+                variant="default"
+                size="xs"
+                data-testid={`permission-remove-${permission.id}`}
+                aria-label={`Удалить разрешение ${permission.id}. ${description}. ${term}`}
+                onClick={() => onRevoke(permission.id)}
+              >
+                Удалить
+              </Button>
+            </Group>
+          );
+        })}
         <Group align="flex-end">
           <NativeSelect
             label="Кому выдать"
@@ -90,11 +105,58 @@ export const PermissionsPanel = ({ config, onGrant, onRevoke }: Props) => {
               ...config.services.map((service) => ({ value: service.id, label: service.name })),
             ]}
           />
-          <Button data-testid="permission-add" disabled={!subject || !serviceId} onClick={grant}>
+          <NativeSelect
+            label="Вид разрешения"
+            value={kind}
+            onChange={(event) => {
+              setKind(event.currentTarget.value);
+              setResult(undefined);
+            }}
+            data={[
+              { value: "", label: "Выберите вид" },
+              { value: "temporary", label: "На срок" },
+              { value: "permanent", label: "Бессрочно" },
+            ]}
+          />
+        </Group>
+        {kind === "temporary" && (
+          <>
+            <Text size="sm">Часовой пояс {timeZone}</Text>
+            <Group>
+              <TextInput
+                type="date"
+                label="Дата начала"
+                value={first}
+                onChange={(event) => setFirst(event.currentTarget.value)}
+              />
+              <TextInput
+                type="date"
+                label="Дата окончания"
+                value={last}
+                onChange={(event) => setLast(event.currentTarget.value)}
+              />
+            </Group>
+          </>
+        )}
+        <Group>
+          <Button
+            data-testid="permission-add"
+            disabled={!subject || !serviceId || !kind}
+            onClick={grant}
+          >
             Выдать
           </Button>
         </Group>
-        {message && <Text data-testid="permission-message">{message}</Text>}
+        {typeof result === "object" && (
+          <Text role="alert" c="red">
+            {result.error}
+          </Text>
+        )}
+        {typeof result === "string" && (
+          <Text component="output" data-testid="permission-message">
+            {result === "exists" ? "Это разрешение уже выдано" : "Разрешение выдано"}
+          </Text>
+        )}
       </Stack>
     </Paper>
   );

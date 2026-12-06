@@ -1,4 +1,4 @@
-const localDate = (instant: Date): string => {
+export const localDate = (instant: Date): string => {
   const year = String(instant.getFullYear()).padStart(4, "0");
   const month = String(instant.getMonth() + 1).padStart(2, "0");
   const day = String(instant.getDate()).padStart(2, "0");
@@ -64,6 +64,15 @@ export const formatValidity = (validity: { startsAt: string; endsBefore: string 
     return `${formatDate(start)} – ${formatDate(new Date(end.getTime() - 1))}`;
   }
   return `${formatDateTime(start)} – до ${formatDateTime(end)}`;
+};
+
+export const formatRevocation = (value: string): string => {
+  const instant = new Date(value);
+  // При повторной полуночи сравниваем смещение сразу до и после возможного перевода часов.
+  const offsetChanges =
+    new Date(instant.getTime() - 86_400_000).getTimezoneOffset() !==
+    new Date(instant.getTime() + 86_400_000).getTimezoneOffset();
+  return atFirstMidnight(instant) && !offsetChanges ? formatDate(instant) : formatDateTime(instant);
 };
 
 export const isCanonicalInstant = (value: unknown): value is string => {

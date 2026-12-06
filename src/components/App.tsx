@@ -10,7 +10,7 @@ import {
   Title,
 } from "@mantine/core";
 import { useState } from "react";
-import { formatValidity, useSimulator } from "../app";
+import { formatRevocation, formatValidity, useSimulator } from "../app";
 import type { AccessResult, AccessSource, Config } from "../app";
 import { ConfigTransfer } from "./ConfigTransfer";
 import { PermissionsPanel } from "./PermissionsPanel";
@@ -63,7 +63,10 @@ const AccessDecision = ({
         <List data-testid={current ? "access-sources" : undefined} mt="sm">
           {sources.map(({ permissionId, title }) => {
             const validity = config.permissions.find(({ id }) => id === permissionId)?.validity;
-            const term = validity ? formatValidity(validity) : "Бессрочно";
+            const originalTerm = validity ? formatValidity(validity) : "Бессрочно";
+            const term = validity?.revokedFrom
+              ? `${originalTerm}, отзыв с ${formatRevocation(validity.revokedFrom)}`
+              : originalTerm;
             const label = (counts.get(title) ?? 0) > 1 ? `${title} · ${term}` : title;
             return <List.Item key={permissionId}>{label}</List.Item>;
           })}
@@ -80,7 +83,10 @@ export const App = () => {
     isExpired,
     checkAccess,
     grantPermission,
-    revokePermission,
+    deletePermission,
+    setRevocation,
+    revocationStatus,
+    storageNotice,
     exportJson,
     importJson,
   } = useSimulator();
@@ -211,12 +217,19 @@ export const App = () => {
             </SimpleGrid>
           </>
         )}
+        {storageNotice && (
+          <Text role="alert" c="red">
+            {storageNotice}
+          </Text>
+        )}
         <PermissionsPanel
           config={config}
           timeZone={timeZone}
           isExpired={isExpired}
           onGrant={grantPermission}
-          onRevoke={revokePermission}
+          onDelete={deletePermission}
+          onSetRevocation={setRevocation}
+          revocationStatus={revocationStatus}
         />
         <ConfigTransfer exportJson={exportJson} onImport={importJson} />
       </Stack>

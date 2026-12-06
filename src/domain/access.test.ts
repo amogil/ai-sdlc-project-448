@@ -27,6 +27,34 @@ const config: Config = {
 const at = new Date("2026-10-06T12:00:00Z");
 
 describe("calculateAccess", () => {
+  it("сохраняет источник до отзыва и исключает его на точной границе", () => {
+    const revokedFrom = "2026-12-11T00:00:00.000Z";
+    const timed = {
+      ...config,
+      permissions: config.permissions.map((permission) =>
+        permission.id === "p4"
+          ? {
+              ...permission,
+              validity: {
+                startsAt: "2026-12-07T00:00:00.000Z",
+                endsBefore: "2026-12-21T00:00:00.000Z",
+                revokedFrom,
+              },
+            }
+          : permission,
+      ),
+    };
+    const check = (instant: string) =>
+      calculateAccess(timed, { userId: "anna", serviceId: "mail", at: new Date(instant) });
+    expect(
+      check("2026-12-10T23:59:59.999Z").sources.map(({ permissionId }) => permissionId),
+    ).toEqual(["p4", "p3"]);
+    expect(check(revokedFrom)).toEqual({
+      granted: true,
+      sources: [{ kind: "group", permissionId: "p3", groupId: "support" }],
+    });
+  });
+
   it("учитывает оба вида разрешений только внутри их точных границ", () => {
     const validity = {
       startsAt: "2026-12-07T00:00:00.000Z",

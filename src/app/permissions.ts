@@ -17,13 +17,19 @@ export const addPermission = (
   subject: Subject,
   serviceId: string,
   validity?: PermissionValidity,
+  at?: number,
 ): Config => {
   const exists = config.permissions.some(
     (permission) =>
       sameSubject(permission.subject, subject) &&
       permission.serviceId === serviceId &&
       permission.validity?.startsAt === validity?.startsAt &&
-      permission.validity?.endsBefore === validity?.endsBefore,
+      permission.validity?.endsBefore === validity?.endsBefore &&
+      !(
+        permission.validity?.revokedFrom &&
+        at !== undefined &&
+        Date.parse(permission.validity.revokedFrom) <= at
+      ),
   );
   if (exists) {
     return config;

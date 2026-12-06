@@ -20,7 +20,9 @@ export const calculateAccess = (config: Config, query: AccessQuery): AccessResul
   const forService = config.permissions.filter(
     ({ serviceId, validity }) =>
       serviceId === query.serviceId &&
-      (!validity || (Date.parse(validity.startsAt) <= at && at < Date.parse(validity.endsBefore))),
+      (!validity ||
+        (Date.parse(validity.startsAt) <= at &&
+          at < Date.parse(validity.revokedFrom ?? validity.endsBefore))),
   );
 
   const direct: AccessSource[] = forService

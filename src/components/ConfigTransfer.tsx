@@ -4,7 +4,7 @@ import type { ImportResult } from "../app";
 
 type Props = {
   exportJson: () => string;
-  onImport: (text: string) => ImportResult;
+  onImport: (text: string) => Promise<ImportResult>;
 };
 
 export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
@@ -15,7 +15,7 @@ export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
     if (!file) {
       return;
     }
-    const result = onImport(await file.text());
+    const result = await onImport(await file.text());
     setImported(result.ok);
     setErrors(result.ok ? [] : result.errors);
   };

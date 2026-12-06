@@ -49,11 +49,47 @@ describe("calculateAccess", () => {
     expect(
       check("2026-12-10T23:59:59.999Z").sources.map(({ permissionId }) => permissionId),
     ).toEqual(["p4", "p3"]);
-    expect(check(revokedFrom)).toEqual({
+    expect(check(revokedFrom)).toMatchObject({
       granted: true,
       sources: [{ kind: "group", permissionId: "p3", groupId: "support" }],
     });
+    expect(check("2026-12-10T23:59:59.999Z").permissions).toEqual([
+      { source: { kind: "direct", permissionId: "p4" }, status: "active" },
+      { source: { kind: "group", permissionId: "p3", groupId: "support" }, status: "active" },
+    ]);
+    for (const instant of [revokedFrom, "2026-12-21T00:00:00.000Z"]) {
+      expect(check(instant).permissions).toEqual([
+        { source: { kind: "direct", permissionId: "p4" }, status: "revoked" },
+        { source: { kind: "group", permissionId: "p3", groupId: "support" }, status: "active" },
+      ]);
+    }
   });
+
+  it.each(["", "invalid", "2026-12-21T00:00:00.000Z"])(
+    "не даёт доступ по разрешению с некорректной границей отзыва %j",
+    (revokedFrom) => {
+      const timed = {
+        ...config,
+        permissions: [
+          {
+            ...config.permissions[3]!,
+            validity: {
+              startsAt: "2026-12-07T00:00:00.000Z",
+              endsBefore: "2026-12-21T00:00:00.000Z",
+              revokedFrom,
+            },
+          },
+        ],
+      };
+      const result = calculateAccess(timed, {
+        userId: "anna",
+        serviceId: "mail",
+        at: new Date("2026-12-10T00:00:00.000Z"),
+      });
+      expect(result.granted).toBe(false);
+      expect(result.sources).toEqual([]);
+    },
+  );
 
   it("учитывает оба вида разрешений только внутри их точных границ", () => {
     const validity = {
@@ -76,14 +112,27 @@ describe("calculateAccess", () => {
       ],
     };
 
-    expect(check("2026-12-06T23:59:59.999Z")).toEqual({ granted: false, sources: [] });
-    expect(check(validity.startsAt)).toEqual(active);
-    expect(check("2026-12-20T23:59:59.999Z")).toEqual(active);
-    expect(check(validity.endsBefore)).toEqual({ granted: false, sources: [] });
+    const inactive = { granted: false, sources: [] };
+    expect(check("2026-12-06T23:59:59.999Z")).toEqual({
+      ...inactive,
+      permissions: active.sources.map((source) => ({ source, status: "upcoming" })),
+    });
+    expect(check(validity.startsAt)).toEqual({
+      ...active,
+      permissions: active.sources.map((source) => ({ source, status: "active" })),
+    });
+    expect(check("2026-12-20T23:59:59.999Z")).toMatchObject(active);
+    expect(check(validity.endsBefore)).toEqual({
+      ...inactive,
+      permissions: active.sources.map((source) => ({ source, status: "expired" })),
+    });
     timed.permissions = timed.permissions.map((permission) =>
       permission.id === "p3" ? config.permissions[2]! : permission,
     );
-    expect(check(validity.endsBefore)).toEqual({ granted: true, sources: [active.sources[1]] });
+    expect(check(validity.endsBefore)).toMatchObject({
+      granted: true,
+      sources: [active.sources[1]],
+    });
   });
 
   it("даёт доступ по прямому разрешению", () => {
@@ -119,13 +168,18 @@ describe("calculateAccess", () => {
   it("не даёт доступ без разрешений", () => {
     const result = calculateAccess(config, { userId: "vera", serviceId: "ledger", at });
 
-    expect(result).toEqual({ granted: false, sources: [] });
+    expect(result).toEqual({ granted: false, sources: [], permissions: [] });
   });
 
-  it("не берёт разрешения чужих групп и других сервисов", () => {
-    const result = calculateAccess(config, { userId: "boris", serviceId: "unknown", at });
-
-    expect(result.granted).toBe(false);
+  it("исключает разрешения других сотрудников, групп и сервисов", () => {
+    const mail = calculateAccess(config, { userId: "boris", serviceId: "mail", at });
+    expect(mail.permissions).toEqual([
+      { source: { kind: "group", permissionId: "p3", groupId: "support" }, status: "active" },
+    ]);
+    const ledger = calculateAccess(config, { userId: "boris", serviceId: "ledger", at });
+    expect(ledger.permissions).toEqual([
+      { source: { kind: "direct", permissionId: "p1" }, status: "active" },
+    ]);
   });
 
   it("принимает момент расчёта параметром и даёт тот же ответ в любое время", () => {

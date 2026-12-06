@@ -7,7 +7,7 @@ import { addPermission, removePermission } from "./permissions";
 import { configFromSnapshot, readSavedConfig, saveConfig, STORAGE_KEY } from "./storage";
 import { isCanonicalInstant, localDate, startAfterLocalDay, startOfLocalDay } from "./time";
 
-export type { AccessResult, AccessSource } from "../domain/access";
+export type { AccessResult, AccessSource, PermissionStatus } from "../domain/access";
 export type { Config, Group, Permission, Service, Subject, User } from "../domain/model";
 export { formatRevocation, formatValidity, localDate } from "./time";
 

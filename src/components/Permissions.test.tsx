@@ -302,9 +302,10 @@ describe("редактирование разрешений", () => {
         "Доступа нет",
       );
       await events.click(screen.getByTestId("permission-remove-p3"));
-      expect(screen.getByRole("region", { name: "Результат на первый день" })).toHaveTextContent(
-        "Доступа нет",
-      );
+      const firstDay = screen.getByRole("region", { name: "Результат на первый день" });
+      expect(firstDay).toHaveTextContent("Доступа нет");
+      expect(firstDay).toHaveTextContent("Связанных разрешений нет");
+      expect(within(firstDay).queryByRole("listitem")).not.toBeInTheDocument();
     } finally {
       vi.useRealTimers();
       vi.unstubAllEnvs();

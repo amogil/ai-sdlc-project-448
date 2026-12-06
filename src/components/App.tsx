@@ -11,7 +11,7 @@ import {
 } from "@mantine/core";
 import { useState } from "react";
 import { formatRevocation, formatValidity, useSimulator } from "../app";
-import type { AccessResult, AccessSource, Config } from "../app";
+import type { AccessResult, AccessSource, Config, PermissionStatus } from "../app";
 import { ConfigTransfer } from "./ConfigTransfer";
 import { PermissionsPanel } from "./PermissionsPanel";
 
@@ -21,6 +21,13 @@ const describeSource = (source: AccessSource, config: Config): string => {
   }
   const group = config.groups.find((candidate) => candidate.id === source.groupId);
   return `Группа «${group?.name ?? source.groupId}»`;
+};
+
+const statusLabels: Record<PermissionStatus, string> = {
+  active: "Действует",
+  upcoming: "Ещё не началось",
+  expired: "Истекло",
+  revoked: "Отозвано",
 };
 
 const AccessDecision = ({
@@ -34,15 +41,7 @@ const AccessDecision = ({
   current?: boolean;
   message?: string;
 }) => {
-  const sources =
-    result?.sources.map((source) => ({
-      ...source,
-      title: describeSource(source, config),
-    })) ?? [];
-  const counts = new Map<string, number>();
-  for (const { title } of sources) {
-    counts.set(title, (counts.get(title) ?? 0) + 1);
-  }
+  const permissions = result?.permissions ?? [];
   return (
     <>
       <Text
@@ -59,16 +58,24 @@ const AccessDecision = ({
               ? "Доступ есть"
               : "Доступа нет")}
       </Text>
-      {result?.granted && (
-        <List data-testid={current ? "access-sources" : undefined} mt="sm">
-          {sources.map(({ permissionId, title }) => {
-            const validity = config.permissions.find(({ id }) => id === permissionId)?.validity;
+      {result && permissions.length === 0 && <Text size="sm">Связанных разрешений нет</Text>}
+      {permissions.length > 0 && (
+        <List data-testid={current ? "access-sources" : undefined} mt="sm" spacing="xs">
+          {permissions.map(({ source, status }) => {
+            const validity = config.permissions.find(
+              ({ id }) => id === source.permissionId,
+            )?.validity;
             const originalTerm = validity ? formatValidity(validity) : "Бессрочно";
-            const term = validity?.revokedFrom
-              ? `${originalTerm}, отзыв с ${formatRevocation(validity.revokedFrom)}`
-              : originalTerm;
-            const label = (counts.get(title) ?? 0) > 1 ? `${title} · ${term}` : title;
-            return <List.Item key={permissionId}>{label}</List.Item>;
+            const details = [originalTerm, statusLabels[status]];
+            if (validity?.revokedFrom) {
+              const label = status === "revoked" ? "Отзыв с" : "Предстоящий отзыв с";
+              details.push(`${label} ${formatRevocation(validity.revokedFrom)}`);
+            }
+            return (
+              <List.Item key={source.permissionId} aria-live="polite" aria-atomic="true">
+                <span>{describeSource(source, config)}</span> · {details.join(" · ")}
+              </List.Item>
+            );
           })}
         </List>
       )}

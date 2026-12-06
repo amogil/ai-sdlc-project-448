@@ -1,20 +1,90 @@
 import { Alert, Button, Group, List, Paper, Stack, Text, Title } from "@mantine/core";
-import { useState } from "react";
-import type { ImportResult } from "../app";
+import { useRef, useState } from "react";
+import type { ImportResult, PreparedImport, Simulator } from "../app";
 
-type Props = {
-  exportJson: () => string;
-  onImport: (text: string) => Promise<ImportResult>;
-};
+type Props = Pick<Simulator, "exportJson" | "prepareImport" | "confirmImport" | "cancelImport">;
 
-export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
-  const [result, setResult] = useState<ImportResult>();
+const ChangeList = ({ title, entries }: { title: string; entries: string[] }) =>
+  entries.length > 0 && (
+    <div>
+      <Title order={4} size="sm">
+        {title}
+      </Title>
+      <List size="sm">
+        {entries.map((entry, index) => (
+          <List.Item key={index}>{entry}</List.Item>
+        ))}
+      </List>
+    </div>
+  );
 
-  const handleFile = async (file: File | undefined) => {
-    if (!file) {
+export const ConfigTransfer = ({
+  exportJson,
+  prepareImport,
+  confirmImport,
+  cancelImport,
+}: Props) => {
+  const [preview, setPreview] = useState<PreparedImport>();
+  const [errors, setErrors] = useState<string[]>([]);
+  const [result, setResult] = useState<Extract<ImportResult, { kind: "applied" }>>();
+  const [confirmationNotice, setConfirmationNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const confirming = useRef(false);
+  const selection = useRef(0);
+
+  const clearPreview = () => {
+    selection.current += 1;
+    cancelImport();
+    setPreview(undefined);
+    setErrors([]);
+    setResult(undefined);
+    setConfirmationNotice("");
+  };
+
+  const handleFile = async (file: File) => {
+    if (confirming.current) return;
+    clearPreview();
+    const ticket = selection.current;
+    let content: string;
+    try {
+      content = await file.text();
+    } catch {
+      if (ticket === selection.current) {
+        setErrors(["Не удалось прочитать выбранный файл."]);
+      }
       return;
     }
-    setResult(await onImport(await file.text()));
+    if (ticket !== selection.current) return;
+    const prepared = prepareImport(content);
+    if (prepared.ok) {
+      setPreview(prepared.preview);
+    } else {
+      setErrors(prepared.errors);
+    }
+  };
+
+  const apply = async () => {
+    if (!preview || confirming.current) return;
+    confirming.current = true;
+    setBusy(true);
+    setConfirmationNotice("");
+    try {
+      const confirmed = await confirmImport(preview.token);
+      if (confirmed.kind === "applied") {
+        setPreview(undefined);
+        setResult(confirmed);
+      } else if (confirmed.kind === "outdated") {
+        setPreview(confirmed.preview);
+        setConfirmationNotice(
+          "Конфигурация изменилась. Проверьте обновлённый предпросмотр и подтвердите импорт.",
+        );
+      } else {
+        setConfirmationNotice(confirmed.message);
+      }
+    } finally {
+      confirming.current = false;
+      setBusy(false);
+    }
   };
 
   return (
@@ -38,14 +108,56 @@ export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
             accept=".json,application/json"
             aria-label="Импортировать конфигурацию"
             data-testid="import-input"
+            disabled={busy}
             onChange={(event) => {
-              void handleFile(event.currentTarget.files?.[0]);
+              const file = event.currentTarget.files?.[0];
+              if (file) void handleFile(file);
               event.currentTarget.value = "";
             }}
           />
         </Group>
+        {preview && (
+          <Stack component="section" aria-label="Предпросмотр импорта" gap="sm">
+            <Title order={3} size="h4">
+              Предпросмотр импорта
+            </Title>
+            {preview.added.length + preview.removed.length + preview.changed.length === 0 && (
+              <Text size="sm">Разрешения без изменений</Text>
+            )}
+            <ChangeList title="Добавятся" entries={preview.added} />
+            <ChangeList title="Исчезнут" entries={preview.removed} />
+            {preview.changed.length > 0 && (
+              <div>
+                <Title order={4} size="sm">
+                  Изменятся
+                </Title>
+                <List size="sm">
+                  {preview.changed.map(({ id, before, after }) => (
+                    <List.Item key={id}>
+                      <div>До импорта · {before}</div>
+                      <div>После импорта · {after}</div>
+                    </List.Item>
+                  ))}
+                </List>
+              </div>
+            )}
+            <ChangeList title="Сохраняемые отзывы" entries={preview.revocations} />
+            <ChangeList title="Другие изменения" entries={preview.otherChanges} />
+            <div aria-live="polite">
+              {confirmationNotice && <Text size="sm">{confirmationNotice}</Text>}
+            </div>
+            <Group>
+              <Button loading={busy} disabled={busy} onClick={() => void apply()}>
+                Применить импорт
+              </Button>
+              <Button variant="default" disabled={busy} onClick={clearPreview}>
+                Отмена
+              </Button>
+            </Group>
+          </Stack>
+        )}
         <div aria-live="polite">
-          {result?.ok && (
+          {result && (
             <>
               <Text data-testid="import-status">Конфигурация заменена</Text>
               {!result.saved && <Text>Результат импорта не удалось сохранить в браузере.</Text>}
@@ -59,14 +171,14 @@ export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
             </>
           )}
         </div>
-        {result && !result.ok && (
+        {errors.length > 0 && (
           <Alert
             color="red"
             title="Файл не принят, конфигурация осталась прежней"
             data-testid="import-error"
           >
             <List>
-              {result.errors.map((error) => (
+              {errors.map((error) => (
                 <List.Item key={error}>{error}</List.Item>
               ))}
             </List>

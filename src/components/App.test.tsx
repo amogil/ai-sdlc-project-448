@@ -65,6 +65,7 @@ describe("экран расчёта доступа", () => {
 const importConfig = async (config: Config) => {
   const file = new File([exportConfig(config)], "config.json", { type: "application/json" });
   await userEvent.setup().upload(screen.getByLabelText("Импортировать конфигурацию"), file);
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Применить импорт" }));
   await screen.findByText("Конфигурация заменена");
 };
 

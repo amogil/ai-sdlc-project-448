@@ -95,7 +95,9 @@ export const App = () => {
     revocationStatus,
     storageNotice,
     exportJson,
-    importJson,
+    prepareImport,
+    confirmImport,
+    cancelImport,
   } = useSimulator();
   const [groupId, setGroupId] = useState("");
   const [userId, setUserId] = useState("");
@@ -238,7 +240,12 @@ export const App = () => {
           onSetRevocation={setRevocation}
           revocationStatus={revocationStatus}
         />
-        <ConfigTransfer exportJson={exportJson} onImport={importJson} />
+        <ConfigTransfer
+          exportJson={exportJson}
+          prepareImport={prepareImport}
+          confirmImport={confirmImport}
+          cancelImport={cancelImport}
+        />
       </Stack>
     </Container>
   );

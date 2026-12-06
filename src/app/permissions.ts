@@ -22,17 +22,23 @@ export const preserveRevocations = (imported: Config, local: Permission[]) => {
     local.filter(hasRevocation).map((entry) => [permissionIdentity(entry), entry]),
   );
   const restored: RevokedPermission[] = [];
+  const retained: RevokedPermission[] = [];
   const permissions = imported.permissions.map((entry) => {
     const identity = permissionIdentity(entry);
     const saved = pending.get(identity);
     pending.delete(identity);
-    if (!saved || saved.validity.revokedFrom === entry.validity?.revokedFrom) {
-      return entry;
-    }
+    if (!saved) return entry;
+    retained.push(saved);
+    if (saved.validity.revokedFrom === entry.validity?.revokedFrom) return entry;
     restored.push(saved);
     return { ...entry, validity: saved.validity };
   });
-  return { config: { ...imported, permissions }, restored, detached: [...pending.values()] };
+  return {
+    config: { ...imported, permissions },
+    restored,
+    retained,
+    detached: [...pending.values()],
+  };
 };
 
 const sameSubject = (left: Subject, right: Subject): boolean =>

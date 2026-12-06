@@ -3,16 +3,11 @@ import { calculateAccess } from "../domain/access";
 import type { AccessResult } from "../domain/access";
 import type { Config, Permission, PermissionValidity, Subject } from "../domain/model";
 import { exportConfig, parseConfigFile } from "./config-file";
-import { addPermission, preserveRevocations, removePermission } from "./permissions";
-import type { RevokedPermission } from "./permissions";
+import { buildImportPlan } from "./import-preview";
+import type { ImportPreview } from "./import-preview";
+import { addPermission, removePermission } from "./permissions";
 import { readSavedConfig, saveConfig, stateFromSnapshot, STORAGE_KEY } from "./storage";
-import {
-  formatRevocation,
-  isCanonicalInstant,
-  localDate,
-  startAfterLocalDay,
-  startOfLocalDay,
-} from "./time";
+import { isCanonicalInstant, localDate, startAfterLocalDay, startOfLocalDay } from "./time";
 
 export type { AccessResult, AccessSource, PermissionStatus } from "../domain/access";
 export type { Config, Group, Permission, Service, Subject, User } from "../domain/model";
@@ -23,19 +18,33 @@ export type GrantPeriod =
   | { kind: "temporary"; first: string; last: string };
 export type GrantResult = "granted" | "exists" | { error: string };
 export type RevocationResult = { ok: true } | { ok: false; error: string };
-export type ImportResult =
-  | { ok: true; notices: string[]; saved: boolean }
+export type PreparedImport = ImportPreview & { token: symbol };
+export type PrepareImportResult =
+  | { ok: true; preview: PreparedImport }
   | { ok: false; errors: string[] };
+export type ImportResult =
+  | { kind: "applied"; notices: string[]; saved: boolean }
+  | { kind: "outdated"; preview: PreparedImport }
+  | { kind: "error"; message: string };
 
-const describeRevocation = (
-  { id, subject, serviceId, validity }: RevokedPermission,
-  config: Config,
-) => {
-  const subjects = subject.type === "user" ? config.users : config.groups;
-  const subjectName = subjects.find((entry) => entry.id === subject.id)?.name ?? subject.id;
-  const serviceName = config.services.find((entry) => entry.id === serviceId)?.name ?? serviceId;
-  return `${subjectName} · ${serviceName} · ${id} · отзыв с ${formatRevocation(validity.revokedFrom)}`;
+type PendingImport = {
+  imported: Config;
+  plan: ReturnType<typeof buildImportPlan>;
+  baseline: Config;
+  snapshot: string | null | undefined;
+  token: symbol;
 };
+
+const readBrowserSnapshot = () => {
+  try {
+    return readSavedConfig(window.localStorage);
+  } catch {
+    return undefined;
+  }
+};
+
+const withConfigLock = async <T>(apply: () => T): Promise<T> =>
+  navigator.locks ? navigator.locks.request(STORAGE_KEY, apply) : apply();
 
 type CheckAccess = {
   (userId: string, serviceId: string): AccessResult;
@@ -58,19 +67,21 @@ export type Simulator = {
   storageNotice: string;
   /** Текст файла экспорта для текущей конфигурации. */
   exportJson: () => string;
-  /** Проверяет файл целиком. При ошибке конфигурация не меняется, при успехе заменяется и сохраняется. */
-  importJson: (text: string) => Promise<ImportResult>;
+  prepareImport: (text: string) => PrepareImportResult;
+  confirmImport: (token: symbol) => Promise<ImportResult>;
+  cancelImport: () => void;
 };
 
 // Слой приложения единственный отдаёт компонентам конфигурацию и результат расчёта и единственный
 // обращается к хранилищу браузера. Момент расчёта берётся здесь, модуль расчёта часы не читает.
 export const useSimulator = (): Simulator => {
-  const [initialSnapshot] = useState(() => readSavedConfig(window.localStorage));
+  const [initialSnapshot] = useState(readBrowserSnapshot);
   const [initialState] = useState(() => stateFromSnapshot(initialSnapshot));
   const snapshot = useRef(initialSnapshot);
   const [config, setConfig] = useState(initialState.config);
   const latestConfig = useRef(config);
   const detachedRevocations = useRef(initialState.detachedRevocations);
+  const pendingImport = useRef<PendingImport | null>(null);
   const [storageNotice, setStorageNotice] = useState("");
   const [, refreshAccess] = useReducer((revision: number) => revision + 1, 0);
   const { permissions } = config;
@@ -112,20 +123,29 @@ export const useSimulator = (): Simulator => {
     latestConfig.current = next;
     detachedRevocations.current = detached;
     setConfig(next);
-    const saved = saveConfig(window.localStorage, next, detached);
-    if (saved) snapshot.current = readSavedConfig(window.localStorage);
-    return saved;
+    try {
+      const saved = saveConfig(window.localStorage, next, detached);
+      if (saved) snapshot.current = readBrowserSnapshot();
+      return saved;
+    } catch {
+      return false;
+    }
   };
 
-  const mutate = async <T>(edit: (current: Config) => T, onConflict: T): Promise<T> => {
-    const apply = () => {
-      const saved = readSavedConfig(window.localStorage);
-      if (saved !== undefined && saved !== snapshot.current) {
-        snapshot.current = saved;
-        const state = stateFromSnapshot(saved);
-        latestConfig.current = state.config;
-        detachedRevocations.current = state.detachedRevocations;
-        setConfig(latestConfig.current);
+  const syncSnapshot = (saved: string | null): boolean => {
+    if (saved === snapshot.current) return false;
+    snapshot.current = saved;
+    const state = stateFromSnapshot(saved);
+    latestConfig.current = state.config;
+    detachedRevocations.current = state.detachedRevocations;
+    setConfig(state.config);
+    return true;
+  };
+
+  const mutate = async <T>(edit: (current: Config) => T, onConflict: T): Promise<T> =>
+    withConfigLock(() => {
+      const saved = readBrowserSnapshot();
+      if (saved !== undefined && syncSnapshot(saved)) {
         setStorageNotice(
           "Конфигурация изменилась в другой вкладке. Проверьте данные и повторите действие.",
         );
@@ -133,9 +153,14 @@ export const useSimulator = (): Simulator => {
       }
       setStorageNotice("");
       return edit(latestConfig.current);
-    };
-    // Чтение и запись выполняются под одной блокировкой между вкладками.
-    return navigator.locks ? navigator.locks.request(STORAGE_KEY, apply) : apply();
+    });
+
+  const stageImport = (imported: Config): PreparedImport => {
+    const baseline = latestConfig.current;
+    const plan = buildImportPlan(baseline, imported, detachedRevocations.current);
+    const token = Symbol();
+    pendingImport.current = { imported, plan, baseline, snapshot: snapshot.current, token };
+    return { ...plan.preview, token };
   };
 
   const setRevocation = (
@@ -255,32 +280,40 @@ export const useSimulator = (): Simulator => {
         error: "Отзыв не сохранён",
       }),
     exportJson: () => exportConfig(config),
-    importJson: async (text) => {
+    prepareImport: (text) => {
+      pendingImport.current = null;
       const result = parseConfigFile(text);
-      if (!result.ok) {
-        return result;
+      return result.ok ? { ok: true, preview: stageImport(result.config) } : result;
+    },
+    cancelImport: () => {
+      pendingImport.current = null;
+    },
+    confirmImport: async (token) => {
+      try {
+        return await withConfigLock<ImportResult>(() => {
+          const pending = pendingImport.current;
+          if (!pending || pending.token !== token) {
+            return { kind: "error", message: "Предпросмотр больше недоступен." };
+          }
+          const saved = readBrowserSnapshot();
+          if (saved === undefined) {
+            return {
+              kind: "error",
+              message: "Не удалось проверить актуальность предпросмотра. Повторите попытку.",
+            };
+          }
+          syncSnapshot(saved);
+          setStorageNotice("");
+          if (saved !== pending.snapshot || latestConfig.current !== pending.baseline) {
+            return { kind: "outdated", preview: stageImport(pending.imported) };
+          }
+          pendingImport.current = null;
+          const written = replace(pending.plan.config, pending.plan.detached);
+          return { kind: "applied", saved: written, notices: pending.plan.notices };
+        });
+      } catch {
+        return { kind: "error", message: "Не удалось подтвердить импорт. Повторите попытку." };
       }
-      return mutate<ImportResult>(
-        (current) => {
-          const imported = preserveRevocations(result.config, [
-            ...detachedRevocations.current,
-            ...current.permissions,
-          ]);
-          const saved = replace(imported.config, imported.detached);
-          const notices = [
-            ...imported.restored.map(
-              (entry) =>
-                `${describeRevocation(entry, imported.config)}. Использована локальная дата, поскольку запись в файле отличается.`,
-            ),
-            ...imported.detached.map(
-              (entry) =>
-                `${describeRevocation(entry, current)}. Разрешения нет в файле, сведения об отзыве сохранены для следующих импортов.`,
-            ),
-          ];
-          return { ok: true, saved, notices };
-        },
-        { ok: false, errors: ["Импорт не применён"] },
-      );
     },
   };
 };

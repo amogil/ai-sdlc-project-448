@@ -159,8 +159,10 @@ describe("редактирование разрешений", () => {
     expect(screen.getByTestId("permission-item-p3")).toHaveTextContent(/отзыв|отозвано/i);
     await events.click(screen.getByTestId("permission-remove-p1"));
     expect(screen.queryByTestId("permission-item-p1")).not.toBeInTheDocument();
-    const updated = JSON.parse(localStorage.getItem(`${STORAGE_KEY}:v3`) ?? "{}");
-    expect(updated.permissions).toEqual(JSON.parse(revoked).permissions.slice(1));
+    const href = screen.getByTestId("export-link").getAttribute("href") ?? "";
+    expect(JSON.parse(decodeURIComponent(href.split(",")[1] ?? "")).permissions).toEqual(
+      JSON.parse(revoked).permissions.slice(1),
+    );
   });
 
   it("меняет и отменяет будущий отзыв, блокирует правки на границе и позволяет повторную выдачу", async () => {
@@ -451,6 +453,148 @@ describe("редактирование разрешений", () => {
 });
 
 describe("импорт конфигурации", () => {
+  const originalPermission = {
+    ...seedConfig.permissions[2],
+    validity: {
+      startsAt: "2020-01-01T00:00:00.000Z",
+      endsBefore: "2090-01-01T00:00:00.000Z",
+    },
+  };
+
+  it("восстанавливает другие данные из выгрузки, сохраняя вступивший в силу отзыв", async () => {
+    vi.stubEnv("TZ", "UTC");
+    try {
+      const original = { ...seedConfig, permissions: [originalPermission] };
+      localStorage.setItem(VERSIONED_STORAGE_KEY, exportConfig(original));
+      renderApp();
+      await pickAccess("Борис Каримов", "Репозиторий");
+      const href = screen.getByTestId("export-link").getAttribute("href")!;
+      const file = JSON.parse(decodeURIComponent(href.slice(href.indexOf(",") + 1)));
+      expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+      const events = userEvent.setup();
+      await events.click(screen.getByRole("button", { name: /Отозвать с даты/ }));
+      fireEvent.change(screen.getByLabelText("Дата отзыва"), { target: { value: "2021-01-01" } });
+      await events.click(screen.getByRole("button", { name: "Сохранить дату отзыва" }));
+      expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+
+      file.services.find(({ id }: { id: string }) => id === "repository").name = "Архив";
+      await upload(JSON.stringify(file));
+      await screen.findByTestId("import-status");
+      expect(screen.getByTestId("import-notices")).toHaveTextContent("Борис Каримов · Архив · p3");
+      expect(screen.getByLabelText("Сервис", { exact: true })).toHaveDisplayValue("Архив");
+      expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+      expect(screen.getByTestId("access-sources")).toHaveTextContent(
+        "Отозвано · Отзыв с 01.01.2021",
+      );
+      await events.selectOptions(screen.getByLabelText("Режим проверки"), "dates");
+      fireEvent.change(screen.getByLabelText("Первый день"), { target: { value: "2020-12-31" } });
+      fireEvent.change(screen.getByLabelText("Последний день"), {
+        target: { value: "2021-01-01" },
+      });
+      expect(screen.getByRole("region", { name: "Результат на первый день" })).toHaveTextContent(
+        "Доступ есть",
+      );
+      expect(screen.getByRole("region", { name: "Результат на последний день" })).toHaveTextContent(
+        "Доступа нет",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("сохраняет пропущенный отзыв после перезагрузки и повторного импорта", async () => {
+    const original = { ...seedConfig, permissions: [originalPermission] };
+    const revoked = {
+      ...originalPermission,
+      validity: { ...originalPermission.validity, revokedFrom: "2021-01-01T00:00:00.000Z" },
+    };
+    localStorage.setItem(
+      `${STORAGE_KEY}:v3`,
+      exportConfig({ ...original, permissions: [revoked] }),
+    );
+    const app = renderApp();
+    await upload(exportConfig({ users: [], groups: [], services: [], permissions: [] }));
+    await screen.findByTestId("import-status");
+    expect(screen.getByTestId("import-notices")).toHaveTextContent("Разрешения нет в файле");
+    expect(screen.queryByTestId("permission-item-p3")).not.toBeInTheDocument();
+    app.unmount();
+    renderApp();
+    expect(screen.queryByTestId("permission-item-p3")).not.toBeInTheDocument();
+    await upload(exportConfig(original));
+    await screen.findByTestId("import-status");
+    await pickAccess("Борис Каримов", "Репозиторий");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.getByTestId("access-sources")).toHaveTextContent("Отозвано");
+  });
+
+  it("сохраняет локальную дату запланированного отзыва и позволяет явно отменить его", async () => {
+    vi.stubEnv("TZ", "UTC");
+    try {
+      const original = { ...seedConfig, permissions: [originalPermission] };
+      const revoked = (revokedFrom: string) =>
+        exportConfig({
+          ...original,
+          permissions: [
+            {
+              ...originalPermission,
+              validity: { ...originalPermission.validity, revokedFrom },
+            },
+          ],
+        });
+      localStorage.setItem(`${STORAGE_KEY}:v3`, revoked("2080-01-01T00:00:00.000Z"));
+      const app = renderApp();
+      await upload(revoked("2081-01-01T00:00:00.000Z"));
+      expect(await screen.findByTestId("import-notices")).toHaveTextContent("01.01.2080");
+      expect(screen.getByTestId("permission-item-p3")).toHaveTextContent("01.01.2080");
+      await userEvent.setup().click(screen.getByRole("button", { name: /Отменить отзыв/ }));
+      app.unmount();
+      renderApp();
+      await upload(exportConfig(original));
+      await screen.findByTestId("import-status");
+      expect(screen.queryByRole("button", { name: /Отменить отзыв/ })).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    { ...originalPermission, id: "independent-grant" },
+    {
+      ...originalPermission,
+      validity: { ...originalPermission.validity, endsBefore: "2089-01-01T00:00:00.000Z" },
+    },
+  ])("не переносит отзыв на другую запись разрешения ($id)", async (permission) => {
+    const revoked = {
+      ...originalPermission,
+      validity: { ...originalPermission.validity, revokedFrom: "2021-01-01T00:00:00.000Z" },
+    };
+    localStorage.setItem(
+      `${STORAGE_KEY}:v3`,
+      exportConfig({ ...seedConfig, permissions: [revoked] }),
+    );
+    renderApp();
+    await upload(exportConfig({ ...seedConfig, permissions: [permission] }));
+    await screen.findByTestId("import-status");
+    await pickAccess("Борис Каримов", "Репозиторий");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+  });
+
+  it("показывает ошибку записи и применяет импорт в текущей вкладке", async () => {
+    renderApp();
+    const save = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage quota", "QuotaExceededError");
+    });
+    try {
+      await upload(exportConfig({ ...seedConfig, permissions: [] }));
+      expect(
+        await screen.findByText("Результат импорта не удалось сохранить в браузере."),
+      ).toBeInTheDocument();
+      expect(screen.queryAllByTestId(/^permission-item-/)).toHaveLength(0);
+    } finally {
+      save.mockRestore();
+    }
+  });
+
   it("восстанавливает отзыв после записи старой вкладкой", async () => {
     vi.stubEnv("TZ", "Europe/Podgorica");
     try {

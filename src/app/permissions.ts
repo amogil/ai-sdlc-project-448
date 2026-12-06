@@ -1,10 +1,45 @@
-import type { Config, PermissionValidity, Subject } from "../domain/model";
+import type { Config, Permission, PermissionValidity, Subject } from "../domain/model";
+
+export type RevokedPermission = Permission & {
+  validity: PermissionValidity & { revokedFrom: string };
+};
+
+export const hasRevocation = (permission: Permission): permission is RevokedPermission =>
+  permission.validity?.revokedFrom !== undefined;
+
+const permissionIdentity = ({ id, subject, serviceId, validity }: Permission): string =>
+  JSON.stringify([
+    id,
+    subject.type,
+    subject.id,
+    serviceId,
+    validity?.startsAt,
+    validity?.endsBefore,
+  ]);
+
+export const preserveRevocations = (imported: Config, local: Permission[]) => {
+  const pending = new Map(
+    local.filter(hasRevocation).map((entry) => [permissionIdentity(entry), entry]),
+  );
+  const restored: RevokedPermission[] = [];
+  const permissions = imported.permissions.map((entry) => {
+    const identity = permissionIdentity(entry);
+    const saved = pending.get(identity);
+    pending.delete(identity);
+    if (!saved || saved.validity.revokedFrom === entry.validity?.revokedFrom) {
+      return entry;
+    }
+    restored.push(saved);
+    return { ...entry, validity: saved.validity };
+  });
+  return { config: { ...imported, permissions }, restored, detached: [...pending.values()] };
+};
 
 const sameSubject = (left: Subject, right: Subject): boolean =>
   left.type === right.type && left.id === right.id;
 
-const nextPermissionId = (config: Config): string => {
-  const taken = new Set(config.permissions.map(({ id }) => id));
+const nextPermissionId = (config: Config, reservedIds: string[]): string => {
+  const taken = new Set([...config.permissions.map(({ id }) => id), ...reservedIds]);
   let number = config.permissions.length + 1;
   while (taken.has(`p${number}`)) {
     number += 1;
@@ -18,6 +53,7 @@ export const addPermission = (
   serviceId: string,
   validity?: PermissionValidity,
   at?: number,
+  reservedIds: string[] = [],
 ): Config => {
   const exists = config.permissions.some(
     (permission) =>
@@ -39,7 +75,7 @@ export const addPermission = (
     permissions: [
       ...config.permissions,
       {
-        id: nextPermissionId(config),
+        id: nextPermissionId(config, reservedIds),
         subject: { ...subject },
         serviceId,
         ...(validity && { validity }),

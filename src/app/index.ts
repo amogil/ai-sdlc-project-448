@@ -3,9 +3,16 @@ import { calculateAccess } from "../domain/access";
 import type { AccessResult } from "../domain/access";
 import type { Config, Permission, PermissionValidity, Subject } from "../domain/model";
 import { exportConfig, parseConfigFile } from "./config-file";
-import { addPermission, removePermission } from "./permissions";
-import { configFromSnapshot, readSavedConfig, saveConfig, STORAGE_KEY } from "./storage";
-import { isCanonicalInstant, localDate, startAfterLocalDay, startOfLocalDay } from "./time";
+import { addPermission, preserveRevocations, removePermission } from "./permissions";
+import type { RevokedPermission } from "./permissions";
+import { readSavedConfig, saveConfig, stateFromSnapshot, STORAGE_KEY } from "./storage";
+import {
+  formatRevocation,
+  isCanonicalInstant,
+  localDate,
+  startAfterLocalDay,
+  startOfLocalDay,
+} from "./time";
 
 export type { AccessResult, AccessSource, PermissionStatus } from "../domain/access";
 export type { Config, Group, Permission, Service, Subject, User } from "../domain/model";
@@ -16,7 +23,19 @@ export type GrantPeriod =
   | { kind: "temporary"; first: string; last: string };
 export type GrantResult = "granted" | "exists" | { error: string };
 export type RevocationResult = { ok: true } | { ok: false; error: string };
-export type ImportResult = { ok: true } | { ok: false; errors: string[] };
+export type ImportResult =
+  | { ok: true; notices: string[]; saved: boolean }
+  | { ok: false; errors: string[] };
+
+const describeRevocation = (
+  { id, subject, serviceId, validity }: RevokedPermission,
+  config: Config,
+) => {
+  const subjects = subject.type === "user" ? config.users : config.groups;
+  const subjectName = subjects.find((entry) => entry.id === subject.id)?.name ?? subject.id;
+  const serviceName = config.services.find((entry) => entry.id === serviceId)?.name ?? serviceId;
+  return `${subjectName} · ${serviceName} · ${id} · отзыв с ${formatRevocation(validity.revokedFrom)}`;
+};
 
 type CheckAccess = {
   (userId: string, serviceId: string): AccessResult;
@@ -47,9 +66,11 @@ export type Simulator = {
 // обращается к хранилищу браузера. Момент расчёта берётся здесь, модуль расчёта часы не читает.
 export const useSimulator = (): Simulator => {
   const [initialSnapshot] = useState(() => readSavedConfig(window.localStorage));
+  const [initialState] = useState(() => stateFromSnapshot(initialSnapshot));
   const snapshot = useRef(initialSnapshot);
-  const [config, setConfig] = useState(() => configFromSnapshot(initialSnapshot));
+  const [config, setConfig] = useState(initialState.config);
   const latestConfig = useRef(config);
+  const detachedRevocations = useRef(initialState.detachedRevocations);
   const [storageNotice, setStorageNotice] = useState("");
   const [, refreshAccess] = useReducer((revision: number) => revision + 1, 0);
   const { permissions } = config;
@@ -87,11 +108,13 @@ export const useSimulator = (): Simulator => {
     };
   }, [permissions]);
 
-  const replace = (next: Config): void => {
+  const replace = (next: Config, detached = detachedRevocations.current): boolean => {
     latestConfig.current = next;
+    detachedRevocations.current = detached;
     setConfig(next);
-    saveConfig(window.localStorage, next);
-    snapshot.current = readSavedConfig(window.localStorage);
+    const saved = saveConfig(window.localStorage, next, detached);
+    if (saved) snapshot.current = readSavedConfig(window.localStorage);
+    return saved;
   };
 
   const mutate = async <T>(edit: (current: Config) => T, onConflict: T): Promise<T> => {
@@ -99,7 +122,9 @@ export const useSimulator = (): Simulator => {
       const saved = readSavedConfig(window.localStorage);
       if (saved !== undefined && saved !== snapshot.current) {
         snapshot.current = saved;
-        latestConfig.current = configFromSnapshot(saved);
+        const state = stateFromSnapshot(saved);
+        latestConfig.current = state.config;
+        detachedRevocations.current = state.detachedRevocations;
         setConfig(latestConfig.current);
         setStorageNotice(
           "Конфигурация изменилась в другой вкладке. Проверьте данные и повторите действие.",
@@ -204,7 +229,14 @@ export const useSimulator = (): Simulator => {
             }
             validity = { startsAt, endsBefore };
           }
-          const next = addPermission(config, subject, serviceId, validity, Date.now());
+          const next = addPermission(
+            config,
+            subject,
+            serviceId,
+            validity,
+            Date.now(),
+            detachedRevocations.current.map(({ id }) => id),
+          );
           if (next === config) {
             return "exists";
           }
@@ -214,7 +246,9 @@ export const useSimulator = (): Simulator => {
         { error: "Выдача не сохранена" },
       ),
     deletePermission: (permissionId) =>
-      mutate((config) => replace(removePermission(config, permissionId)), undefined),
+      mutate((config) => {
+        replace(removePermission(config, permissionId));
+      }, undefined),
     setRevocation: (permissionId, date) =>
       mutate<RevocationResult>((config) => setRevocation(config, permissionId, date), {
         ok: false,
@@ -227,9 +261,23 @@ export const useSimulator = (): Simulator => {
         return result;
       }
       return mutate<ImportResult>(
-        () => {
-          replace(result.config);
-          return { ok: true };
+        (current) => {
+          const imported = preserveRevocations(result.config, [
+            ...detachedRevocations.current,
+            ...current.permissions,
+          ]);
+          const saved = replace(imported.config, imported.detached);
+          const notices = [
+            ...imported.restored.map(
+              (entry) =>
+                `${describeRevocation(entry, imported.config)}. Использована локальная дата, поскольку запись в файле отличается.`,
+            ),
+            ...imported.detached.map(
+              (entry) =>
+                `${describeRevocation(entry, current)}. Разрешения нет в файле, сведения об отзыве сохранены для следующих импортов.`,
+            ),
+          ];
+          return { ok: true, saved, notices };
         },
         { ok: false, errors: ["Импорт не применён"] },
       );

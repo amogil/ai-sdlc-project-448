@@ -8,16 +8,13 @@ type Props = {
 };
 
 export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
-  const [errors, setErrors] = useState<string[]>([]);
-  const [imported, setImported] = useState(false);
+  const [result, setResult] = useState<ImportResult>();
 
   const handleFile = async (file: File | undefined) => {
     if (!file) {
       return;
     }
-    const result = await onImport(await file.text());
-    setImported(result.ok);
-    setErrors(result.ok ? [] : result.errors);
+    setResult(await onImport(await file.text()));
   };
 
   return (
@@ -47,15 +44,29 @@ export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
             }}
           />
         </Group>
-        {imported && <Text data-testid="import-status">Конфигурация заменена</Text>}
-        {errors.length > 0 && (
+        <div aria-live="polite">
+          {result?.ok && (
+            <>
+              <Text data-testid="import-status">Конфигурация заменена</Text>
+              {!result.saved && <Text>Результат импорта не удалось сохранить в браузере.</Text>}
+              {result.notices.length > 0 && (
+                <List data-testid="import-notices">
+                  {result.notices.map((notice) => (
+                    <List.Item key={notice}>{notice}</List.Item>
+                  ))}
+                </List>
+              )}
+            </>
+          )}
+        </div>
+        {result && !result.ok && (
           <Alert
             color="red"
             title="Файл не принят, конфигурация осталась прежней"
             data-testid="import-error"
           >
             <List>
-              {errors.map((error) => (
+              {result.errors.map((error) => (
                 <List.Item key={error}>{error}</List.Item>
               ))}
             </List>

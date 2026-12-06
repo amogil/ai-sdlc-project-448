@@ -1,7 +1,9 @@
 import type { Config, Group, Permission, Service, User } from "../domain/model";
+import { hasRevocation } from "./permissions";
+import type { RevokedPermission } from "./permissions";
 import { isCanonicalInstant } from "./time";
 
-// Формат файла конфигурации (JSON, одинаковый для экспорта, импорта и хранения в браузере):
+// Формат выгрузки конфигурации:
 //   {
 //     "version": 1 или 2,
 //     "users": [{ "id", "name", "groupIds": [groupId] }],
@@ -147,6 +149,19 @@ const readPermission = (
     return null;
   }
   return { ...permission, validity: { startsAt, endsBefore, revokedFrom } };
+};
+
+export const parseDetachedRevocations = (value: unknown): RevokedPermission[] | null => {
+  if (!Array.isArray(value)) return null;
+  const permissions: RevokedPermission[] = [];
+  for (const item of value) {
+    if (!isObject(item)) return null;
+    const errors: string[] = [];
+    const permission = readPermission(item, "Отзыв", errors, CONFIG_VERSION);
+    if (errors.length || !permission || !hasRevocation(permission)) return null;
+    permissions.push(permission);
+  }
+  return permissions;
 };
 
 const checkReferences = (config: Config, source: Json, errors: string[]): void => {

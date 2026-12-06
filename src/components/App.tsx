@@ -16,29 +16,62 @@ const describeSource = (source: AccessSource, config: Config): string => {
 export const App = () => {
   const { config, checkAccess, grantPermission, revokePermission, exportJson, importJson } =
     useSimulator();
+  const [groupId, setGroupId] = useState("");
   const [userId, setUserId] = useState("");
   const [serviceId, setServiceId] = useState("");
 
-  const result = userId && serviceId ? checkAccess(userId, serviceId) : null;
+  const selectedGroupId = config.groups.some((group) => group.id === groupId) ? groupId : "";
+  if (selectedGroupId !== groupId) {
+    setGroupId(selectedGroupId);
+  }
+
+  const employees = selectedGroupId
+    ? config.users.filter((user) => user.groupIds.includes(selectedGroupId))
+    : config.users;
+  const selectedUserId = employees.some((user) => user.id === userId) ? userId : "";
+  if (selectedUserId !== userId) {
+    setUserId(selectedUserId);
+  }
+  const selectedServiceId = config.services.some((service) => service.id === serviceId)
+    ? serviceId
+    : "";
+  if (selectedServiceId !== serviceId) {
+    setServiceId(selectedServiceId);
+  }
+
+  const result =
+    selectedUserId && selectedServiceId ? checkAccess(selectedUserId, selectedServiceId) : null;
 
   return (
     <Container size="sm" py="xl">
       <Stack gap="md">
         <Title order={1}>Симулятор политик доступа</Title>
         <NativeSelect
+          label="Группа"
+          value={selectedGroupId}
+          onChange={(event) => setGroupId(event.currentTarget.value)}
+          data={[
+            { value: "", label: "Все группы" },
+            ...config.groups.map((group) => ({ value: group.id, label: group.name })),
+          ]}
+        />
+        <NativeSelect
           label="Сотрудник"
+          description={
+            selectedGroupId && employees.length === 0 ? "В группе нет сотрудников" : undefined
+          }
           data-testid="user-select"
-          value={userId}
+          value={selectedUserId}
           onChange={(event) => setUserId(event.currentTarget.value)}
           data={[
             { value: "", label: "Не выбран" },
-            ...config.users.map((user) => ({ value: user.id, label: user.name })),
+            ...employees.map((user) => ({ value: user.id, label: user.name })),
           ]}
         />
         <NativeSelect
           label="Сервис"
           data-testid="service-select"
-          value={serviceId}
+          value={selectedServiceId}
           onChange={(event) => setServiceId(event.currentTarget.value)}
           data={[
             { value: "", label: "Не выбран" },

@@ -1,0 +1,38 @@
+id: components-no-local-storage
+language: Tsx
+severity: error
+message: Обращайтесь к хранилищу через слой src/app.
+files:
+  - src/components/**
+ignores:
+  - '**/*.test.ts'
+  - '**/*.test.tsx'
+rule:
+  any:
+    - kind: identifier
+      regex: ^localStorage$
+    - kind: property_identifier
+      regex: ^localStorage$
+    - kind: subscript_expression
+      has:
+        field: index
+        regex: '^["'']localStorage["'']$'
+---
+id: components-no-local-storage-ts
+language: TypeScript
+severity: error
+message: Обращайтесь к хранилищу через слой src/app.
+files:
+  - src/components/**
+ignores:
+  - '**/*.test.ts'
+rule:
+  any:
+    - kind: identifier
+      regex: ^localStorage$
+    - kind: property_identifier
+      regex: ^localStorage$
+    - kind: subscript_expression
+      has:
+        field: index
+        regex: '^["'']localStorage["'']$'

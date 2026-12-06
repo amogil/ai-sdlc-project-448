@@ -1,12 +1,14 @@
 import { Button, Group, NativeSelect, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
-import { useState } from "react";
-import { formatValidity } from "../app";
-import type { Config, GrantPeriod, GrantResult, Permission, Subject } from "../app";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import { formatRevocation, formatValidity, localDate } from "../app";
+import type { Config, GrantPeriod, GrantResult, Permission, Simulator, Subject } from "../app";
 
 type Props = {
   config: Config;
-  onGrant: (subject: Subject, serviceId: string, period: GrantPeriod) => GrantResult;
-  onRevoke: (permissionId: string) => void;
+  onGrant: (subject: Subject, serviceId: string, period: GrantPeriod) => Promise<GrantResult>;
+  onDelete: Simulator["deletePermission"];
+  onSetRevocation: Simulator["setRevocation"];
+  revocationStatus: Simulator["revocationStatus"];
   timeZone: string;
   isExpired: (permission: Permission) => boolean;
 };
@@ -31,21 +33,47 @@ const toSubject = (value: string): Subject | null => {
   return (type === "user" || type === "group") && id ? { type, id } : null;
 };
 
-export const PermissionsPanel = ({ config, onGrant, onRevoke, timeZone, isExpired }: Props) => {
+export const PermissionsPanel = ({
+  config,
+  onGrant,
+  onDelete,
+  onSetRevocation,
+  revocationStatus,
+  timeZone,
+  isExpired,
+}: Props) => {
   const [subjectValue, setSubjectValue] = useState("");
   const [serviceId, setServiceId] = useState("");
   const [kind, setKind] = useState("");
   const [first, setFirst] = useState("");
   const [last, setLast] = useState("");
   const [result, setResult] = useState<GrantResult>();
+  const [editing, setEditing] = useState<{
+    permission: Permission;
+    date: string;
+    error?: string;
+  }>();
+
+  const editorId = useId();
+  const focusDate = useCallback((input: HTMLInputElement | null) => input?.focus(), []);
+  const restoreFocus = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const row = restoreFocus.current;
+    if (row) {
+      restoreFocus.current = null;
+      (row.querySelector<HTMLButtonElement>("[aria-expanded]") ?? row).focus();
+    }
+  });
 
   const subject = toSubject(subjectValue);
 
-  const grant = () => {
+  const grant = async () => {
     if (!subject || !serviceId || (kind !== "temporary" && kind !== "permanent")) {
       return;
     }
-    setResult(onGrant(subject, serviceId, kind === "temporary" ? { kind, first, last } : { kind }));
+    setResult(
+      await onGrant(subject, serviceId, kind === "temporary" ? { kind, first, last } : { kind }),
+    );
   };
 
   return (
@@ -57,9 +85,28 @@ export const PermissionsPanel = ({ config, onGrant, onRevoke, timeZone, isExpire
         {config.permissions.map((permission) => {
           const description = describePermission(permission, config);
           const term = permission.validity ? formatValidity(permission.validity) : "Бессрочно";
+          const revokedFrom = permission.validity?.revokedFrom;
+          const status = revocationStatus(permission);
+          const action = status === "scheduled" ? "Изменить дату отзыва" : "Отозвать с даты";
+          const edit = editing?.permission === permission ? editing : undefined;
+          const closeEditor = (row: HTMLElement | null) => {
+            restoreFocus.current = row;
+            setEditing(undefined);
+          };
+          const saveRevocation = async (date: string | null, button: HTMLElement) => {
+            const row = button.closest<HTMLElement>("[data-permission-row]");
+            const result = await onSetRevocation(permission.id, date);
+            if (result.ok) {
+              closeEditor(row);
+            } else {
+              setEditing({ permission, date: edit?.date ?? "", error: result.error });
+            }
+          };
           return (
             <Group
               key={permission.id}
+              data-permission-row
+              tabIndex={-1}
               justify="space-between"
               data-testid={`permission-item-${permission.id}`}
             >
@@ -67,16 +114,94 @@ export const PermissionsPanel = ({ config, onGrant, onRevoke, timeZone, isExpire
                 <Text>{description}</Text>
                 <Text size="sm">{term}</Text>
                 {isExpired(permission) && <Text size="sm">Истекло</Text>}
+                {revokedFrom && (
+                  <Text component="output" size="sm">
+                    {status === "scheduled" ? "Отзыв запланирован с" : "Отозвано с"}{" "}
+                    {formatRevocation(revokedFrom)}
+                  </Text>
+                )}
               </div>
-              <Button
-                variant="default"
-                size="xs"
-                data-testid={`permission-remove-${permission.id}`}
-                aria-label={`Удалить разрешение ${permission.id}. ${description}. ${term}`}
-                onClick={() => onRevoke(permission.id)}
-              >
-                Удалить
-              </Button>
+              <Group gap="xs">
+                {permission.validity && status !== "effective" && (
+                  <Button
+                    size="xs"
+                    variant="default"
+                    aria-label={`${action}. ${description}. ${term}. ${permission.id}`}
+                    aria-expanded={Boolean(edit)}
+                    aria-controls={edit ? editorId : undefined}
+                    onClick={() =>
+                      setEditing({
+                        permission,
+                        date: revokedFrom ? localDate(new Date(revokedFrom)) : "",
+                      })
+                    }
+                  >
+                    {action}
+                  </Button>
+                )}
+                {status === "scheduled" && (
+                  <Button
+                    size="xs"
+                    variant="default"
+                    aria-label={`Отменить отзыв. ${description}. ${term}. ${permission.id}`}
+                    onClick={(event) => {
+                      void saveRevocation(null, event.currentTarget);
+                    }}
+                  >
+                    Отменить отзыв
+                  </Button>
+                )}
+                <Button
+                  variant="default"
+                  size="xs"
+                  data-testid={`permission-remove-${permission.id}`}
+                  aria-label={`Удалить разрешение ${permission.id}. ${description}. ${term}`}
+                  onClick={() => {
+                    void onDelete(permission.id);
+                    if (edit) setEditing(undefined);
+                  }}
+                >
+                  Удалить
+                </Button>
+              </Group>
+              {edit && (
+                <Stack id={editorId} gap="xs" w="100%">
+                  <TextInput
+                    type="date"
+                    label="Дата отзыва"
+                    ref={focusDate}
+                    description={`С начала дня, часовой пояс ${timeZone}`}
+                    value={edit.date}
+                    onChange={(event) =>
+                      setEditing({ permission, date: event.currentTarget.value })
+                    }
+                  />
+                  {edit.error && (
+                    <Text role="alert" c="red">
+                      {edit.error}
+                    </Text>
+                  )}
+                  <Group gap="xs">
+                    <Button
+                      size="xs"
+                      onClick={(event) => {
+                        void saveRevocation(edit.date, event.currentTarget);
+                      }}
+                    >
+                      Сохранить дату отзыва
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="default"
+                      onClick={(event) =>
+                        closeEditor(event.currentTarget.closest("[data-permission-row]"))
+                      }
+                    >
+                      Закрыть
+                    </Button>
+                  </Group>
+                </Stack>
+              )}
             </Group>
           );
         })}

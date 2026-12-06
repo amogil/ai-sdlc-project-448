@@ -1,7 +1,9 @@
 import type { Config, Group, Permission, Service, User } from "../domain/model";
+import { hasRevocation } from "./permissions";
+import type { RevokedPermission } from "./permissions";
 import { isCanonicalInstant } from "./time";
 
-// Формат файла конфигурации (JSON, одинаковый для экспорта, импорта и хранения в браузере):
+// Формат выгрузки конфигурации:
 //   {
 //     "version": 1 или 2,
 //     "users": [{ "id", "name", "groupIds": [groupId] }],
@@ -13,7 +15,7 @@ import { isCanonicalInstant } from "./time";
 // существующие записи, иначе файл отвергается целиком. Версия 2 добавляет к разрешению
 // необязательное поле validity с моментами startsAt и endsBefore в UTC.
 
-export const CONFIG_VERSION = 2;
+export const CONFIG_VERSION = 3;
 
 export type ParseResult = { ok: true; config: Config } | { ok: false; errors: string[] };
 
@@ -25,7 +27,12 @@ const isObject = (value: unknown): value is Json =>
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 
 export const exportConfig = (config: Config): string => {
-  const version = config.permissions.some(({ validity }) => validity !== undefined) ? 2 : 1;
+  let version = 1;
+  if (config.permissions.some(({ validity }) => validity?.revokedFrom !== undefined)) {
+    version = 3;
+  } else if (config.permissions.some(({ validity }) => validity !== undefined)) {
+    version = 2;
+  }
   return JSON.stringify({ version, ...config }, null, 2);
 };
 
@@ -109,23 +116,52 @@ const readPermission = (
     subject: { type: subject.type, id: readText(subject, "id", `${where}.subject`, errors) },
     serviceId: readText(item, "serviceId", where, errors),
   };
+  if (Object.hasOwn(item, "revokedFrom")) {
+    errors.push(`${where}: поле revokedFrom должно быть внутри validity`);
+    return null;
+  }
   if (validity === undefined) {
     return permission;
   }
-  if (version !== 2) {
-    errors.push(`${where}: поле validity доступно только в версии 2`);
+  if (version < 2) {
+    errors.push(`${where}: поле validity доступно начиная с версии 2`);
     return null;
   }
   if (!isObject(validity)) {
     errors.push(`${where}: поле validity должно быть объектом`);
     return null;
   }
-  const { startsAt, endsBefore } = validity;
+  const { startsAt, endsBefore, revokedFrom } = validity;
   if (!isCanonicalInstant(startsAt) || !isCanonicalInstant(endsBefore) || startsAt >= endsBefore) {
     errors.push(`${where}: validity должен содержать границы UTC в порядке начала и окончания`);
     return null;
   }
-  return { ...permission, validity: { startsAt, endsBefore } };
+  if (revokedFrom === undefined) {
+    return { ...permission, validity: { startsAt, endsBefore } };
+  }
+  if (
+    version < 3 ||
+    !isCanonicalInstant(revokedFrom) ||
+    revokedFrom <= startsAt ||
+    revokedFrom >= endsBefore
+  ) {
+    errors.push(`${where}: revokedFrom требует версии 3 и момента UTC внутри исходного срока`);
+    return null;
+  }
+  return { ...permission, validity: { startsAt, endsBefore, revokedFrom } };
+};
+
+export const parseDetachedRevocations = (value: unknown): RevokedPermission[] | null => {
+  if (!Array.isArray(value)) return null;
+  const permissions: RevokedPermission[] = [];
+  for (const item of value) {
+    if (!isObject(item)) return null;
+    const errors: string[] = [];
+    const permission = readPermission(item, "Отзыв", errors, CONFIG_VERSION);
+    if (errors.length || !permission || !hasRevocation(permission)) return null;
+    permissions.push(permission);
+  }
+  return permissions;
 };
 
 const checkReferences = (config: Config, source: Json, errors: string[]): void => {

@@ -58,12 +58,14 @@ describe("экран расчёта доступа", () => {
 
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
     expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+    expect(screen.getByText("Связанных разрешений нет")).toBeInTheDocument();
   });
 });
 
 const importConfig = async (config: Config) => {
   const file = new File([exportConfig(config)], "config.json", { type: "application/json" });
   await userEvent.setup().upload(screen.getByLabelText("Импортировать конфигурацию"), file);
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Применить импорт" }));
   await screen.findByText("Конфигурация заменена");
 };
 
@@ -112,7 +114,11 @@ it("показывает разные решения, сроки одноимё�
     expect(firstCard).toHaveTextContent("Доступ есть");
     expect(firstCard).toHaveTextContent("Северная");
     expect(lastCard).toHaveTextContent("Доступа нет");
-    expect(within(lastCard).queryByRole("listitem")).not.toBeInTheDocument();
+    const expired = within(lastCard).getAllByRole("listitem");
+    expect(expired).toHaveLength(2);
+    expect(expired[0]).toHaveTextContent("Истекло");
+    expect(expired[1]).toHaveTextContent("Истекло");
+    expect(within(firstCard).getAllByRole("listitem")[1]).toHaveTextContent("Ещё не началось");
 
     fireEvent.change(first, { target: { value: "2026-12-15" } });
     const sources = within(firstCard).getAllByRole("listitem");
@@ -125,6 +131,70 @@ it("показывает разные решения, сроки одноимё�
     expect(lastCard).not.toHaveTextContent(/Доступ/);
     expect(firstCard).toHaveTextContent("Доступ есть");
   } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("объясняет отзыв прямого разрешения при действующем групповом доступе", () => {
+  vi.stubEnv("TZ", "UTC");
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-10T23:59:59.000Z"));
+  localStorage.setItem(
+    STORAGE_KEY,
+    exportConfig({
+      users: [{ id: "contractor", name: "Подрядчик", groupIds: ["north"] }],
+      groups: [{ id: "north", name: "Северная" }],
+      services: [{ id: "repository", name: "Репозиторий" }],
+      permissions: [
+        {
+          id: "direct",
+          subject: { type: "user", id: "contractor" },
+          serviceId: "repository",
+          validity: {
+            startsAt: "2026-12-07T00:00:00.000Z",
+            endsBefore: "2026-12-21T00:00:00.000Z",
+            revokedFrom: "2026-12-11T00:00:00.000Z",
+          },
+        },
+        { id: "group", subject: { type: "group", id: "north" }, serviceId: "repository" },
+      ],
+    }),
+  );
+  const app = renderApp();
+  try {
+    fireEvent.change(screen.getByLabelText("Сотрудник"), { target: { value: "contractor" } });
+    fireEvent.change(screen.getByLabelText("Сервис"), { target: { value: "repository" } });
+    const current = screen.getByTestId("access-result");
+    const currentSources = screen.getByTestId("access-sources");
+    expect(current).toHaveTextContent("Доступ есть");
+    const directStatus = within(currentSources).getByText(/Предстоящий отзыв с 11\.12\.2026/);
+    const announcement = directStatus.closest('[aria-live="polite"][aria-atomic="true"]');
+    expect(announcement).toHaveTextContent("Прямое разрешение");
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(current).toHaveTextContent("Доступ есть");
+    expect(announcement).toBeInTheDocument();
+    expect(announcement).toHaveTextContent("Отозвано · Отзыв с 11.12.2026");
+
+    fireEvent.change(screen.getByLabelText("Режим проверки"), { target: { value: "dates" } });
+    fireEvent.change(screen.getByLabelText("Первый день"), { target: { value: "2026-12-10" } });
+    fireEvent.change(screen.getByLabelText("Последний день"), { target: { value: "2026-12-11" } });
+    const first = screen.getByRole("region", { name: "Результат на первый день" });
+    const last = screen.getByRole("region", { name: "Результат на последний день" });
+    for (const card of [first, last]) {
+      expect(card).toHaveTextContent("Доступ есть");
+      const [direct, group] = within(card).getAllByRole("listitem");
+      expect(direct).toHaveTextContent("Прямое разрешение · 07.12.2026 – 20.12.2026");
+      expect(group).toHaveTextContent("Группа «Северная» · Бессрочно · Действует");
+    }
+    expect(within(first).getAllByRole("listitem")[0]).toHaveTextContent(
+      "Действует · Предстоящий отзыв с 11.12.2026",
+    );
+    expect(within(last).getAllByRole("listitem")[0]).toHaveTextContent(
+      "Отозвано · Отзыв с 11.12.2026",
+    );
+  } finally {
+    app.unmount();
+    vi.useRealTimers();
     vi.unstubAllEnvs();
   }
 });
@@ -188,12 +258,13 @@ it("обновляет текущий доступ и статус на гран
     const permission = screen.getByTestId("permission-item-p3");
     expect(screen.getByRole("status")).toBe(current);
     expect(current).toHaveTextContent("Доступа нет");
+    expect(screen.getByTestId("access-sources")).toHaveTextContent("Ещё не началось");
     act(() => vi.advanceTimersByTime(1_000));
     expect(current).toHaveTextContent("Доступ есть");
     expect(screen.getByTestId("access-sources")).toHaveTextContent("Прямое разрешение");
     act(() => vi.advanceTimersByTime(14 * 24 * 60 * 60 * 1_000));
     expect(current).toHaveTextContent("Доступа нет");
-    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+    expect(screen.getByTestId("access-sources")).toHaveTextContent("Истекло");
     expect(permission).toHaveTextContent("Истекло");
 
     vi.setSystemTime(new Date("2026-12-20T12:00:00.000Z"));
@@ -381,7 +452,11 @@ describe("фильтр сотрудников по группе", () => {
       within(screen.getByTestId("access-sources"))
         .getAllByRole("listitem")
         .map((item) => item.textContent),
-    ).toEqual(["Прямое разрешение", "Группа «Бухгалтерия»", "Группа «Поддержка»"]);
+    ).toEqual([
+      "Прямое разрешение · Бессрочно · Действует",
+      "Группа «Бухгалтерия» · Бессрочно · Действует",
+      "Группа «Поддержка» · Бессрочно · Действует",
+    ]);
   });
 
   it("возвращается ко всем группам, если выбранная группа исчезла при импорте", async () => {

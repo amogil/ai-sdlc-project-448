@@ -6,7 +6,7 @@ export type Service = { id: string; name: string };
 
 export type Subject = { type: "user" | "group"; id: string };
 
-export type PermissionValidity = { startsAt: string; endsBefore: string };
+export type PermissionValidity = { startsAt: string; endsBefore: string; revokedFrom?: string };
 
 export type Permission = {
   id: string;

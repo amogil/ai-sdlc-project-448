@@ -1,0 +1,32 @@
+id: components-no-domain-import
+language: Tsx
+severity: error
+message: Импортируйте типы и операции через слой src/app.
+files:
+  - src/components/**
+ignores:
+  - '**/*.test.ts'
+  - '**/*.test.tsx'
+rule:
+  any:
+    - kind: import_statement
+    - kind: export_statement
+  has:
+    field: source
+    regex: "^['\"](\\.\\.?/)+(src/)?domain(/|['\"])"
+---
+id: components-no-domain-import-ts
+language: TypeScript
+severity: error
+message: Импортируйте типы и операции через слой src/app.
+files:
+  - src/components/**
+ignores:
+  - '**/*.test.ts'
+rule:
+  any:
+    - kind: import_statement
+    - kind: export_statement
+  has:
+    field: source
+    regex: "^['\"](\\.\\.?/)+(src/)?domain(/|['\"])"

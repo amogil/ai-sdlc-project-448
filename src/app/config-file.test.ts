@@ -11,6 +11,43 @@ const parseWith = (change: (file: Record<string, any>) => void) => {
 const errorsOf = (result: ReturnType<typeof parseConfigFile>) => (result.ok ? [] : result.errors);
 
 describe("экспорт и импорт конфигурации", () => {
+  it("сохраняет отзыв в версии 3 и отклоняет неверный момент или версию", () => {
+    const validity = {
+      startsAt: "2026-12-07T00:00:00.000Z",
+      endsBefore: "2026-12-21T00:00:00.000Z",
+      revokedFrom: "2026-12-11T00:00:00.000Z",
+    };
+    const config = {
+      ...seedConfig,
+      permissions: seedConfig.permissions.map((permission) =>
+        permission.id === "p3" ? { ...permission, validity } : permission,
+      ),
+    };
+    const exported = exportConfig(config);
+    expect(JSON.parse(exported).version).toBe(3);
+    expect(parseConfigFile(exported)).toEqual({ ok: true, config });
+    for (const [version, revokedFrom] of [
+      [2, validity.revokedFrom],
+      [3, validity.startsAt],
+      [3, validity.endsBefore],
+      [3, null],
+      [3, "2026-12-11"],
+    ]) {
+      const file = JSON.parse(exported);
+      file.version = version;
+      file.permissions[2].validity.revokedFrom = revokedFrom;
+      expect(errorsOf(parseConfigFile(JSON.stringify(file)))).toEqual([
+        expect.stringContaining("permissions[2]"),
+      ]);
+    }
+    const file = JSON.parse(exported);
+    file.permissions[2].revokedFrom = validity.revokedFrom;
+    delete file.permissions[2].validity;
+    expect(errorsOf(parseConfigFile(JSON.stringify(file)))).toEqual([
+      expect.stringContaining("permissions[2]"),
+    ]);
+  });
+
   it("выбирает версию по наличию срока и восстанавливает точные границы", () => {
     const file = JSON.parse(exportConfig(seedConfig));
     const timed = {
